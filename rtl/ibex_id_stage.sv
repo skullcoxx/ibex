@@ -88,6 +88,11 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   output logic [31:0]               bt_a_operand_o,
   output logic [31:0]               bt_b_operand_o,
 
+  // AES
+  output logic                      aes_en_ex_o,
+  output logic [1:0]                aes_bs_ex_o,
+  output logic [1:0]                aes_op_ex_o,
+
   // MUL, DIV
   output logic                      mult_en_ex_o,
   output logic                      div_en_ex_o,
@@ -314,6 +319,11 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   imm_a_sel_e  imm_a_mux_sel;
   imm_b_sel_e  imm_b_mux_sel, imm_b_mux_sel_dec;
 
+  // AES Control
+  logic        aes_en_id;
+  logic [1:0]  aes_bs_id;
+  logic [1:0]  aes_op_id;
+
   // Multiplier Control
   logic        mult_en_id, mult_en_dec; // use integer multiplier
   logic        div_en_id, div_en_dec;   // use integer division or reminder
@@ -528,6 +538,11 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
     .alu_operator_o    (alu_operator),
     .alu_op_a_mux_sel_o(alu_op_a_mux_sel_dec),
     .alu_op_b_mux_sel_o(alu_op_b_mux_sel_dec),
+
+    // AES
+    .aes_en_o(aes_en_id),
+    .aes_bs_o(aes_bs_id),
+    .aes_op_o(aes_op_id),
 
     // MULT & DIV
     .mult_en_o            (mult_en_dec),
@@ -748,6 +763,11 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   assign alu_operator_ex_o           = alu_operator;
   assign alu_operand_a_ex_o          = alu_operand_a;
   assign alu_operand_b_ex_o          = alu_operand_b;
+
+  // AES
+  assign aes_en_ex_o                 = aes_en_id;
+  assign aes_bs_ex_o                 = aes_bs_id;
+  assign aes_op_ex_o                 = aes_op_id;
 
   assign mult_en_ex_o                = mult_en_id;
   assign div_en_ex_o                 = div_en_id;

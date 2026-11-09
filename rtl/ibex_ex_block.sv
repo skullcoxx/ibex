@@ -26,6 +26,13 @@ module ibex_ex_block #(
   input  logic [31:0]           bt_a_operand_i,
   input  logic [31:0]           bt_b_operand_i,
 
+  // AES
+  input  logic                  aes_en_i,
+  input  logic [1:0]            aes_bs_i,
+  input  logic [1:0]            aes_op_i,
+  input  logic [31:0]           aes_operand_a_i,
+  input  logic [31:0]           aes_operand_b_i,
+
   // Multiplier/Divider
   input  ibex_pkg::md_op_e      multdiv_operator_i,
   input  logic                  mult_en_i,             // dynamic enable signal, for FSM control
@@ -54,7 +61,7 @@ module ibex_ex_block #(
 
   import ibex_pkg::*;
 
-  logic [31:0] alu_result, multdiv_result;
+  logic [31:0] alu_result, multdiv_result, aes_result;
 
   logic [32:0] multdiv_alu_operand_b, multdiv_alu_operand_a;
   logic [33:0] alu_adder_result_ext;
@@ -80,7 +87,9 @@ module ibex_ex_block #(
   assign imd_val_d_o[1] = multdiv_sel ? multdiv_imd_val_d[1] : 34'd0;
   assign imd_val_we_o   = multdiv_sel ? multdiv_imd_val_we   : 2'b00;
 
-  assign result_ex_o  = multdiv_sel ? multdiv_result : alu_result;
+  assign result_ex_o = aes_en_i    ? aes_result :
+                     multdiv_sel ? multdiv_result :
+                                   alu_result;
 
   // branch handling
   assign branch_decision_o  = alu_cmp_result;
@@ -121,6 +130,18 @@ module ibex_ex_block #(
     .result_o           (alu_result),
     .comparison_result_o(alu_cmp_result),
     .is_equal_result_o  (alu_is_equal_result)
+  );
+
+  //////////
+  // AES32 //
+  //////////
+
+  ibex_aes32 aes_i (
+    .rs1_i    (aes_operand_a_i),
+    .rs2_i    (aes_operand_b_i),
+    .bs_i     (aes_bs_i),
+    .aes_op_i (aes_op_i),
+    .result_o (aes_result)
   );
 
   ////////////////

@@ -1,0 +1,13 @@
+PROGRAM = aes32_directed_test
+PROGRAM_DIR := $(shell dirname $(realpath $(lastword $(MAKEFILE_LIST))))
+
+CFLAGS += -march=rv32imc -mabi=ilp32
+CFLAGS += -static -mcmodel=medany -Wall -g -Os
+CFLAGS += -fvisibility=hidden
+CFLAGS += -nostdlib -nostartfiles -ffreestanding
+
+EXTRA_SRCS := aes32_ops.S
+
+CFLAGS += -I$(HOME)/thesis/ibex-crypto
+
+include ${PROGRAM_DIR}/../common/common.mk

@@ -309,6 +309,11 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   logic [31:0] alu_operand_a_ex;
   logic [31:0] alu_operand_b_ex;
 
+  // AES Control
+  logic        aes_en_ex;
+  logic [1:0]  aes_bs_ex;
+  logic [1:0]  aes_op_ex;
+
   logic [31:0] bt_a_operand;
   logic [31:0] bt_b_operand;
 
@@ -725,6 +730,11 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     .alu_operand_a_ex_o(alu_operand_a_ex),
     .alu_operand_b_ex_o(alu_operand_b_ex),
 
+    // AES
+    .aes_en_ex_o(aes_en_ex),
+    .aes_bs_ex_o(aes_bs_ex),
+    .aes_op_ex_o(aes_op_ex),
+
     .imd_val_q_ex_o (imd_val_q_ex),
     .imd_val_d_ex_i (imd_val_d_ex),
     .imd_val_we_ex_i(imd_val_we_ex),
@@ -878,6 +888,13 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     // Branch target ALU signal from ID stage
     .bt_a_operand_i(bt_a_operand),
     .bt_b_operand_i(bt_b_operand),
+
+    // AES signals from ID stage
+    .aes_en_i       (aes_en_ex),
+    .aes_bs_i       (aes_bs_ex),
+    .aes_op_i       (aes_op_ex),
+    .aes_operand_a_i(multdiv_operand_a_ex),
+    .aes_operand_b_i(multdiv_operand_b_ex),
 
     // Multipler/Divider signal from ID stage
     .multdiv_operator_i   (multdiv_operator_ex),

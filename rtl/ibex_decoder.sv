@@ -107,7 +107,12 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
   output cheriot_adder_a_sel_e   cheriot_adder_a_sel_o,
   output cheriot_adder_b_sel_e   cheriot_adder_b_sel_o,
   output cheriot_setaddr_sel_e   cheriot_setaddr_sel_o,
-  output cheriot_setbounds_sel_e cheriot_setbounds_sel_o
+  output cheriot_setbounds_sel_e cheriot_setbounds_sel_o,
+
+  // AES
+  output logic                 aes_en_o,
+  output logic [1:0]           aes_bs_o,
+  output logic [1:0]           aes_op_o
 );
 
   import ibex_pkg::*;
@@ -233,6 +238,10 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
 
     multdiv_operator_o      = MD_OP_MULL;
     multdiv_signed_mode_o   = 2'b00;
+
+    aes_en_o                = 1'b0;
+    aes_bs_o                = 2'b00;
+    aes_op_o                = 2'b00;
 
     rf_wdata_sel_o          = RF_WD_EX;
     rf_we                   = 1'b0;
@@ -531,107 +540,130 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
         endcase
       end
 
-      OPCODE_OP: begin  // Register-Register ALU operation
-        rf_ren_a_o      = 1'b1;
-        rf_ren_b_o      = 1'b1;
-        rf_we           = 1'b1;
-        unique case ({instr[31:25], instr[14:12]})
-          // RV32I ALU operations
-          {7'b000_0000, 3'b000},
-          {7'b010_0000, 3'b000},
-          {7'b000_0000, 3'b010},
-          {7'b000_0000, 3'b011},
-          {7'b000_0000, 3'b100},
-          {7'b000_0000, 3'b110},
-          {7'b000_0000, 3'b111},
-          {7'b000_0000, 3'b001},
-          {7'b000_0000, 3'b101},
-          {7'b010_0000, 3'b101}: illegal_insn = 1'b0;
+      OPCODE_OP: begin
+        rf_ren_a_o = 1'b1;
+        rf_ren_b_o = 1'b1;
+        rf_we      = 1'b1;
 
-          // RV32B zba
-          {7'b001_0000, 3'b010}, // sh1add
-          {7'b001_0000, 3'b100}, // sh2add
-          {7'b001_0000, 3'b110}, // sh3add
-          // RV32B zbb
-          {7'b010_0000, 3'b111}, // andn
-          {7'b010_0000, 3'b110}, // orn
-          {7'b010_0000, 3'b100}, // xnor
-          {7'b011_0000, 3'b001}, // rol
-          {7'b011_0000, 3'b101}, // ror
-          {7'b000_0101, 3'b100}, // min
-          {7'b000_0101, 3'b110}, // max
-          {7'b000_0101, 3'b101}, // minu
-          {7'b000_0101, 3'b111}, // maxu
-          // RV32B zbs
-          {7'b010_0100, 3'b001}, // bclr
-          {7'b001_0100, 3'b001}, // bset
-          {7'b011_0100, 3'b001}, // binv
-          {7'b010_0100, 3'b101}: illegal_insn = (RV32B != RV32BNone) ? 1'b0 : 1'b1; // bext
-          // RV32B zbb / zbkb
-          {7'b000_0100, 3'b100}: begin // pack / zext.h
-            // zext.h (Zbb) = pack rd, rs1, x0; general pack is Zbkb (RV32BFull only).
-            if (instr[24:20] == 5'b0_0000) begin
-              illegal_insn = (RV32B != RV32BNone) ? 1'b0 : 1'b1;                    // zext.h
-            end else begin
-              illegal_insn = (RV32B == RV32BFull) ? 1'b0 : 1'b1;                    // pack
+        // AES32 instruction decoding
+        if ((instr[14:12] == 3'b000) &&
+            ((instr[29:25] == 5'b10001) ||
+             (instr[29:25] == 5'b10011) ||
+             (instr[29:25] == 5'b10101) ||
+             (instr[29:25] == 5'b10111))) begin
+
+          aes_en_o = 1'b1;
+          aes_bs_o = instr[31:30];
+
+          unique case (instr[29:25])
+            5'b10001: aes_op_o = 2'b00; // aes32esi
+            5'b10011: aes_op_o = 2'b01; // aes32esmi
+            5'b10101: aes_op_o = 2'b10; // aes32dsi
+            5'b10111: aes_op_o = 2'b11; // aes32dsmi
+            default: begin
+              aes_en_o    = 1'b0;
+              illegal_insn = 1'b1;
             end
-          end
-          {7'b000_0100, 3'b111}: illegal_insn = (RV32B == RV32BFull) ? 1'b0 : 1'b1; // packh
-          // RV32B zbkx
-          {7'b001_0100, 3'b010}, // xperm4
-          {7'b001_0100, 3'b100}, // xperm8
-          // RV32B zbc
-          {7'b000_0101, 3'b001}, // clmul
-          {7'b000_0101, 3'b010}, // clmulr
-          {7'b000_0101, 3'b011}: begin // clmulh
-            illegal_insn = (RV32B == RV32BFull) ? 1'b0 : 1'b1;
-          end
+          endcase
 
-          // RV32M instructions
-          {7'b000_0001, 3'b000}: begin // mul
-            multdiv_operator_o    = MD_OP_MULL;
-            multdiv_signed_mode_o = 2'b00;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b001}: begin // mulh
-            multdiv_operator_o    = MD_OP_MULH;
-            multdiv_signed_mode_o = 2'b11;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b010}: begin // mulhsu
-            multdiv_operator_o    = MD_OP_MULH;
-            multdiv_signed_mode_o = 2'b01;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b011}: begin // mulhu
-            multdiv_operator_o    = MD_OP_MULH;
-            multdiv_signed_mode_o = 2'b00;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b100}: begin // div
-            multdiv_operator_o    = MD_OP_DIV;
-            multdiv_signed_mode_o = 2'b11;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b101}: begin // divu
-            multdiv_operator_o    = MD_OP_DIV;
-            multdiv_signed_mode_o = 2'b00;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b110}: begin // rem
-            multdiv_operator_o    = MD_OP_REM;
-            multdiv_signed_mode_o = 2'b11;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          {7'b000_0001, 3'b111}: begin // remu
-            multdiv_operator_o    = MD_OP_REM;
-            multdiv_signed_mode_o = 2'b00;
-            illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
-          end
-          default: begin
-            illegal_insn = 1'b1;
-          end
-        endcase
+        end else begin
+          unique case ({instr[31:25], instr[14:12]})
+            // RV32I ALU operations
+            {7'b000_0000, 3'b000},
+            {7'b010_0000, 3'b000},
+            {7'b000_0000, 3'b010},
+            {7'b000_0000, 3'b011},
+            {7'b000_0000, 3'b100},
+            {7'b000_0000, 3'b110},
+            {7'b000_0000, 3'b111},
+            {7'b000_0000, 3'b001},
+            {7'b000_0000, 3'b101},
+            {7'b010_0000, 3'b101}: illegal_insn = 1'b0;
+
+            // RV32B zba
+            {7'b001_0000, 3'b010}, // sh1add
+            {7'b001_0000, 3'b100}, // sh2add
+            {7'b001_0000, 3'b110}, // sh3add
+            // RV32B zbb
+            {7'b010_0000, 3'b111}, // andn
+            {7'b010_0000, 3'b110}, // orn
+            {7'b010_0000, 3'b100}, // xnor
+            {7'b011_0000, 3'b001}, // rol
+            {7'b011_0000, 3'b101}, // ror
+            {7'b000_0101, 3'b100}, // min
+            {7'b000_0101, 3'b110}, // max
+            {7'b000_0101, 3'b101}, // minu
+            {7'b000_0101, 3'b111}, // maxu
+            // RV32B zbs
+            {7'b010_0100, 3'b001}, // bclr
+            {7'b001_0100, 3'b001}, // bset
+            {7'b011_0100, 3'b001}, // binv
+            {7'b010_0100, 3'b101}: illegal_insn = (RV32B != RV32BNone) ? 1'b0 : 1'b1; // bext
+            // RV32B zbb / zbkb
+            {7'b000_0100, 3'b100}: begin // pack / zext.h
+              if (instr[24:20] == 5'b0_0000) begin
+                illegal_insn = (RV32B != RV32BNone) ? 1'b0 : 1'b1; // zext.h
+              end else begin
+                illegal_insn = (RV32B == RV32BFull) ? 1'b0 : 1'b1; // pack
+              end
+            end
+            {7'b000_0100, 3'b111}: illegal_insn = (RV32B == RV32BFull) ? 1'b0 : 1'b1; // packh
+            // RV32B zbkx
+            {7'b001_0100, 3'b010}, // xperm4
+            {7'b001_0100, 3'b100}, // xperm8
+            // RV32B zbc
+            {7'b000_0101, 3'b001}, // clmul
+            {7'b000_0101, 3'b010}, // clmulr
+            {7'b000_0101, 3'b011}: begin // clmulh
+              illegal_insn = (RV32B == RV32BFull) ? 1'b0 : 1'b1;
+            end
+
+            // RV32M instructions
+            {7'b000_0001, 3'b000}: begin // mul
+              multdiv_operator_o    = MD_OP_MULL;
+              multdiv_signed_mode_o = 2'b00;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b001}: begin // mulh
+              multdiv_operator_o    = MD_OP_MULH;
+              multdiv_signed_mode_o = 2'b11;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b010}: begin // mulhsu
+              multdiv_operator_o    = MD_OP_MULH;
+              multdiv_signed_mode_o = 2'b01;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b011}: begin // mulhu
+              multdiv_operator_o    = MD_OP_MULH;
+              multdiv_signed_mode_o = 2'b00;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b100}: begin // div
+              multdiv_operator_o    = MD_OP_DIV;
+              multdiv_signed_mode_o = 2'b11;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b101}: begin // divu
+              multdiv_operator_o    = MD_OP_DIV;
+              multdiv_signed_mode_o = 2'b00;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b110}: begin // rem
+              multdiv_operator_o    = MD_OP_REM;
+              multdiv_signed_mode_o = 2'b11;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            {7'b000_0001, 3'b111}: begin // remu
+              multdiv_operator_o    = MD_OP_REM;
+              multdiv_signed_mode_o = 2'b00;
+              illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
+            end
+            default: begin
+              illegal_insn = 1'b1;
+            end
+          endcase
+        end
       end
 
       /////////////
@@ -1088,112 +1120,122 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
       end
 
       OPCODE_OP: begin  // Register-Register ALU operation
-        alu_op_a_mux_sel_o = OP_A_REG_A;
-        alu_op_b_mux_sel_o = OP_B_REG_B;
 
-        unique case ({instr_alu[31:25], instr_alu[14:12]})
-          // RV32I ALU operations
-          {7'b000_0000, 3'b000}: alu_operator_o = ALU_ADD;   // Add
-          {7'b010_0000, 3'b000}: alu_operator_o = ALU_SUB;   // Sub
-          {7'b000_0000, 3'b010}: alu_operator_o = ALU_SLT;   // Set Lower Than
-          {7'b000_0000, 3'b011}: alu_operator_o = ALU_SLTU;  // Set Lower Than Unsigned
-          {7'b000_0000, 3'b100}: alu_operator_o = ALU_XOR;   // Xor
-          {7'b000_0000, 3'b110}: alu_operator_o = ALU_OR;    // Or
-          {7'b000_0000, 3'b111}: alu_operator_o = ALU_AND;   // And
-          {7'b000_0000, 3'b001}: alu_operator_o = ALU_SLL;   // Shift Left Logical
-          {7'b000_0000, 3'b101}: alu_operator_o = ALU_SRL;   // Shift Right Logical
-          {7'b010_0000, 3'b101}: alu_operator_o = ALU_SRA;   // Shift Right Arithmetic
+        // Skip normal ALU decoding for AES32 instructions
+        if (!((instr_alu[14:12] == 3'b000) &&
+              ((instr_alu[29:25] == 5'b10001) ||
+               (instr_alu[29:25] == 5'b10011) ||
+               (instr_alu[29:25] == 5'b10101) ||
+               (instr_alu[29:25] == 5'b10111)))) begin
 
-          // RV32B ALU Operations
-          // rol / ror (Zbb, also imported by Zbkb): rotate by register amount
-          {7'b011_0000, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_ROL;
-          {7'b011_0000, 3'b101}: if (RV32B != RV32BNone) alu_operator_o = ALU_ROR;
 
-          {7'b000_0101, 3'b100}: if (RV32B != RV32BNone) alu_operator_o = ALU_MIN;
-          {7'b000_0101, 3'b110}: if (RV32B != RV32BNone) alu_operator_o = ALU_MAX;
-          {7'b000_0101, 3'b101}: if (RV32B != RV32BNone) alu_operator_o = ALU_MINU;
-          {7'b000_0101, 3'b111}: if (RV32B != RV32BNone) alu_operator_o = ALU_MAXU;
+          alu_op_a_mux_sel_o = OP_A_REG_A;
+          alu_op_b_mux_sel_o = OP_B_REG_B;
 
-          {7'b000_0100, 3'b100}: begin
-            // zext.h (Zbb, rs2=x0) reuses the pack datapath; general pack is Zbkb.
-            if (instr_alu[24:20] == 5'b0_0000) begin
-              if (RV32B != RV32BNone) alu_operator_o = ALU_PACK; // zext.h
-            end else begin
-              if (RV32B == RV32BFull) alu_operator_o = ALU_PACK; // pack
+          unique case ({instr_alu[31:25], instr_alu[14:12]})
+            // RV32I ALU operations
+            {7'b000_0000, 3'b000}: alu_operator_o = ALU_ADD;   // Add
+            {7'b010_0000, 3'b000}: alu_operator_o = ALU_SUB;   // Sub
+            {7'b000_0000, 3'b010}: alu_operator_o = ALU_SLT;   // Set Lower Than
+            {7'b000_0000, 3'b011}: alu_operator_o = ALU_SLTU;  // Set Lower Than Unsigned
+            {7'b000_0000, 3'b100}: alu_operator_o = ALU_XOR;   // Xor
+            {7'b000_0000, 3'b110}: alu_operator_o = ALU_OR;    // Or
+            {7'b000_0000, 3'b111}: alu_operator_o = ALU_AND;   // And
+            {7'b000_0000, 3'b001}: alu_operator_o = ALU_SLL;   // Shift Left Logical
+            {7'b000_0000, 3'b101}: alu_operator_o = ALU_SRL;   // Shift Right Logical
+            {7'b010_0000, 3'b101}: alu_operator_o = ALU_SRA;   // Shift Right Arithmetic
+
+            // RV32B ALU Operations
+            // rol / ror (Zbb, also imported by Zbkb): rotate by register amount
+            {7'b011_0000, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_ROL;
+            {7'b011_0000, 3'b101}: if (RV32B != RV32BNone) alu_operator_o = ALU_ROR;
+
+            {7'b000_0101, 3'b100}: if (RV32B != RV32BNone) alu_operator_o = ALU_MIN;
+            {7'b000_0101, 3'b110}: if (RV32B != RV32BNone) alu_operator_o = ALU_MAX;
+            {7'b000_0101, 3'b101}: if (RV32B != RV32BNone) alu_operator_o = ALU_MINU;
+            {7'b000_0101, 3'b111}: if (RV32B != RV32BNone) alu_operator_o = ALU_MAXU;
+
+            {7'b000_0100, 3'b100}: begin
+              // zext.h (Zbb, rs2=x0) reuses the pack datapath; general pack is Zbkb.
+              if (instr_alu[24:20] == 5'b0_0000) begin
+                if (RV32B != RV32BNone) alu_operator_o = ALU_PACK; // zext.h
+              end else begin
+                if (RV32B == RV32BFull) alu_operator_o = ALU_PACK; // pack
+              end
             end
-          end
-          {7'b000_0100, 3'b111}: if (RV32B == RV32BFull) alu_operator_o = ALU_PACKH;
+            {7'b000_0100, 3'b111}: if (RV32B == RV32BFull) alu_operator_o = ALU_PACKH;
 
-          {7'b010_0000, 3'b100}: if (RV32B != RV32BNone) alu_operator_o = ALU_XNOR;
-          {7'b010_0000, 3'b110}: if (RV32B != RV32BNone) alu_operator_o = ALU_ORN;
-          {7'b010_0000, 3'b111}: if (RV32B != RV32BNone) alu_operator_o = ALU_ANDN;
+            {7'b010_0000, 3'b100}: if (RV32B != RV32BNone) alu_operator_o = ALU_XNOR;
+            {7'b010_0000, 3'b110}: if (RV32B != RV32BNone) alu_operator_o = ALU_ORN;
+            {7'b010_0000, 3'b111}: if (RV32B != RV32BNone) alu_operator_o = ALU_ANDN;
 
-          // RV32B zba
-          {7'b001_0000, 3'b010}: if (RV32B != RV32BNone) alu_operator_o = ALU_SH1ADD;
-          {7'b001_0000, 3'b100}: if (RV32B != RV32BNone) alu_operator_o = ALU_SH2ADD;
-          {7'b001_0000, 3'b110}: if (RV32B != RV32BNone) alu_operator_o = ALU_SH3ADD;
+            // RV32B zba
+            {7'b001_0000, 3'b010}: if (RV32B != RV32BNone) alu_operator_o = ALU_SH1ADD;
+            {7'b001_0000, 3'b100}: if (RV32B != RV32BNone) alu_operator_o = ALU_SH2ADD;
+            {7'b001_0000, 3'b110}: if (RV32B != RV32BNone) alu_operator_o = ALU_SH3ADD;
 
-          // RV32B zbs
-          {7'b010_0100, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_BCLR;
-          {7'b001_0100, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_BSET;
-          {7'b011_0100, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_BINV;
-          {7'b010_0100, 3'b101}: if (RV32B != RV32BNone) alu_operator_o = ALU_BEXT;
+            // RV32B zbs
+            {7'b010_0100, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_BCLR;
+            {7'b001_0100, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_BSET;
+            {7'b011_0100, 3'b001}: if (RV32B != RV32BNone) alu_operator_o = ALU_BINV;
+            {7'b010_0100, 3'b101}: if (RV32B != RV32BNone) alu_operator_o = ALU_BEXT;
 
-          // RV32B zbkx
-          {7'b001_0100, 3'b010}: begin
-            if (RV32B == RV32BFull) alu_operator_o = ALU_XPERM4;
-          end
-          {7'b001_0100, 3'b100}: begin
-            if (RV32B == RV32BFull) alu_operator_o = ALU_XPERM8;
-          end
+            // RV32B zbkx
+            {7'b001_0100, 3'b010}: begin
+              if (RV32B == RV32BFull) alu_operator_o = ALU_XPERM4;
+            end
+            {7'b001_0100, 3'b100}: begin
+              if (RV32B == RV32BFull) alu_operator_o = ALU_XPERM8;
+            end
 
-          // RV32B zbc
-          {7'b000_0101, 3'b001}: begin
-            if (RV32B == RV32BFull) alu_operator_o = ALU_CLMUL;
-          end
-          {7'b000_0101, 3'b010}: begin
-            if (RV32B == RV32BFull) alu_operator_o = ALU_CLMULR;
-          end
-          {7'b000_0101, 3'b011}: begin
-            if (RV32B == RV32BFull) alu_operator_o = ALU_CLMULH;
-          end
+            // RV32B zbc
+            {7'b000_0101, 3'b001}: begin
+              if (RV32B == RV32BFull) alu_operator_o = ALU_CLMUL;
+            end
+            {7'b000_0101, 3'b010}: begin
+              if (RV32B == RV32BFull) alu_operator_o = ALU_CLMULR;
+            end
+            {7'b000_0101, 3'b011}: begin
+              if (RV32B == RV32BFull) alu_operator_o = ALU_CLMULH;
+            end
 
-          // RV32M instructions, all use the same ALU operation
-          {7'b000_0001, 3'b000}: begin // mul
-            alu_operator_o = ALU_ADD;
-            mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b001}: begin // mulh
-            alu_operator_o = ALU_ADD;
-            mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b010}: begin // mulhsu
-            alu_operator_o = ALU_ADD;
-            mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b011}: begin // mulhu
-            alu_operator_o = ALU_ADD;
-            mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b100}: begin // div
-            alu_operator_o = ALU_ADD;
-            div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b101}: begin // divu
-            alu_operator_o = ALU_ADD;
-            div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b110}: begin // rem
-            alu_operator_o = ALU_ADD;
-            div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
-          {7'b000_0001, 3'b111}: begin // remu
-            alu_operator_o = ALU_ADD;
-            div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
-          end
+            // RV32M instructions, all use the same ALU operation
+            {7'b000_0001, 3'b000}: begin // mul
+              alu_operator_o = ALU_ADD;
+              mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b001}: begin // mulh
+              alu_operator_o = ALU_ADD;
+              mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b010}: begin // mulhsu
+              alu_operator_o = ALU_ADD;
+              mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b011}: begin // mulhu
+              alu_operator_o = ALU_ADD;
+              mult_sel_o     = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b100}: begin // div
+              alu_operator_o = ALU_ADD;
+              div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b101}: begin // divu
+              alu_operator_o = ALU_ADD;
+              div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b110}: begin // rem
+              alu_operator_o = ALU_ADD;
+              div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
+            {7'b000_0001, 3'b111}: begin // remu
+              alu_operator_o = ALU_ADD;
+              div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
+            end
 
-          default: ;
-        endcase
+            default: ;
+          endcase
+        end
       end
 
       /////////////
