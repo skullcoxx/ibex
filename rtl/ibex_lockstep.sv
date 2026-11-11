@@ -62,6 +62,10 @@ module ibex_lockstep import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   input  logic [31:0]                  boot_addr_i,
   input  ibex_mubi_t                   cheriot_enable_i,
 
+  input  logic [31:0]                  mask_rnd_data_i,
+  input  logic                         mask_rnd_valid_i,
+  input  logic                         mask_rnd_req_i,
+
   input  logic                         instr_req_i,
   input  logic                         instr_gnt_i,
   input  logic                         instr_rvalid_i,
@@ -258,6 +262,8 @@ module ibex_lockstep import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     logic [14:0]                 irq_fast;
     logic                        irq_nm;
     logic                        debug_req;
+    logic [31:0]                 mask_rnd_data;
+    logic                        mask_rnd_valid;
     ibex_mubi_t                  fetch_enable;
     ibex_mubi_t                  mcounteren_writable;
     logic                        ic_scr_key_valid;
@@ -349,6 +355,8 @@ module ibex_lockstep import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   assign shadow_inputs_in.cheriot_enable      = cheriot_enable_i;
   assign shadow_inputs_in.rf_rcap_a           = rf_rcap_a_i;
   assign shadow_inputs_in.rf_rcap_b           = rf_rcap_b_i;
+  assign shadow_inputs_in.mask_rnd_data  = mask_rnd_data_i;
+  assign shadow_inputs_in.mask_rnd_valid = mask_rnd_valid_i;
 
   ///////////////////
   // Output delays //
@@ -373,6 +381,7 @@ module ibex_lockstep import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     logic [LineSizeECC-1:0]  ic_data_wdata;
     logic                    ic_scr_key_req;
     logic                    irq_pending;
+    logic                    mask_rnd_req;
     crash_dump_t             crash_dump;
     logic                    double_fault_seen;
     ibex_mubi_t              core_busy;
@@ -406,6 +415,7 @@ module ibex_lockstep import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   assign core_outputs_in.double_fault_seen   = double_fault_seen_i;
   assign core_outputs_in.core_busy           = core_busy_i;
   assign core_outputs_in.rf_wcap_wb          = rf_wcap_wb_i;
+  assign core_outputs_in.mask_rnd_req = mask_rnd_req_i;
 
   // Delay the outputs
   always_ff @(posedge clk_i) begin
@@ -488,6 +498,10 @@ module ibex_lockstep import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   ) u_shadow_core (
     .clk_i               (clk_i),
     .rst_ni              (rst_shadow_n),
+
+    .mask_rnd_data_i     (shadow_inputs_q[0].mask_rnd_data),
+    .mask_rnd_valid_i    (shadow_inputs_q[0].mask_rnd_valid),
+    .mask_rnd_req_o      (shadow_outputs_d.mask_rnd_req),
 
     .hart_id_i           (hart_id_i),
     .boot_addr_i         (boot_addr_i),

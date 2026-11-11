@@ -625,7 +625,11 @@ module ibex_controller import ibex_pkg::*; #(
 
       FIRST_FETCH: begin
         // Stall because of IF miss
-        if (id_in_ready_o) begin
+        // In FIRST_FETCH, retain_id is at its default value. Avoid reading
+        // id_in_ready_o here because this controller block also drives halt_if,
+        // which feeds id_in_ready_o and creates a combinational block-level loop.
+        // handle_irq / enter_debug_mode below still override the next state.
+        if (!stall && instr_exec_i) begin
           ctrl_fsm_ns = DECODE;
         end
 
