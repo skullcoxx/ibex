@@ -80,7 +80,6 @@ package ibex_pkg;
     OPCODE_JALR     = 7'h67,
     OPCODE_JAL      = 7'h6f,
     OPCODE_SYSTEM   = 7'h73,
-    OPCODE_MASK     = 7'h0b,
     OPCODE_CHERI    = 7'h5b,
     OPCODE_AUICGP   = 7'h7b
   } opcode_e;

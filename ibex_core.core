@@ -18,7 +18,6 @@ filesets:
     files:
       - rtl/ibex_cheriot_ex.sv
       - rtl/ibex_aes32.sv
-      - rtl/ibex_mask.sv
       - rtl/ibex_alu.sv
       - rtl/ibex_branch_predict.sv
       - rtl/ibex_compressed_decoder.sv

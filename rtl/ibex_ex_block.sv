@@ -33,24 +33,6 @@ module ibex_ex_block #(
   input  logic [31:0]           aes_operand_a_i,
   input  logic [31:0]           aes_operand_b_i,
 
-  // Two-share Boolean masking unit (independent of the scalar EX result).
-  input  logic                  mask_start_i,
-  input  logic [2:0]            mask_op_i,
-  input  logic [31:0]           mask_scalar_i,
-  input  logic [31:0]           mask_x0_i,
-  input  logic [31:0]           mask_x1_i,
-  input  logic [31:0]           mask_y0_i,
-  input  logic [31:0]           mask_y1_i,
-  input  logic                  mask_rnd_valid_i,
-  input  logic [31:0]           mask_rnd_data_i,
-  input  logic                  mask_result_ready_i,
-  output logic                  mask_rnd_req_o,
-  output logic                  mask_busy_o,
-  output logic                  mask_result_valid_o,
-  output logic [31:0]           mask_result0_o,
-  output logic [31:0]           mask_result1_o,
-  output logic                  mask_illegal_op_o,
-
   // Multiplier/Divider
   input  ibex_pkg::md_op_e      multdiv_operator_i,
   input  logic                  mult_en_i,             // dynamic enable signal, for FSM control
@@ -160,30 +142,6 @@ module ibex_ex_block #(
     .bs_i     (aes_bs_i),
     .aes_op_i (aes_op_i),
     .result_o (aes_result)
-  );
-
-  // Boolean masking is a dedicated multi-cycle datapath. Its two-share
-  // result does not use result_ex_o, which remains the scalar ALU/AES/MUL-DIV
-  // result path.
-  ibex_mask mask_i (
-    .clk_i          (clk_i),
-    .rst_ni         (rst_ni),
-    .start_i        (mask_start_i),
-    .op_i           (mask_op_i),
-    .scalar_i       (mask_scalar_i),
-    .x0_i           (mask_x0_i),
-    .x1_i           (mask_x1_i),
-    .y0_i           (mask_y0_i),
-    .y1_i           (mask_y1_i),
-    .rnd_req_o      (mask_rnd_req_o),
-    .rnd_valid_i    (mask_rnd_valid_i),
-    .rnd_data_i     (mask_rnd_data_i),
-    .busy_o         (mask_busy_o),
-    .result_valid_o (mask_result_valid_o),
-    .result_ready_i (mask_result_ready_i),
-    .result0_o      (mask_result0_o),
-    .result1_o      (mask_result1_o),
-    .illegal_op_o   (mask_illegal_op_o)
   );
 
   ////////////////

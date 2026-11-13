@@ -44,12 +44,7 @@
 
 module ibex_simple_system (
   input IO_CLK,
-  input IO_RST_N,
-
-  // Masking random interface
-  input  logic [31:0] mask_rnd_data_i,
-  input  logic        mask_rnd_valid_i,
-  output logic        mask_rnd_req_o
+  input IO_RST_N
 );
 
   parameter bit                 SecureIbex               = 1'b0;
@@ -250,11 +245,6 @@ module ibex_simple_system (
       .hart_id_i                 (32'b0),
       // First instruction executed is at 0x0 + 0x80
       .boot_addr_i               (32'h00100000),
-
-      // Masking random interface
-      .mask_rnd_data_i           (mask_rnd_data_i),
-      .mask_rnd_valid_i          (mask_rnd_valid_i),
-      .mask_rnd_req_o            (mask_rnd_req_o),
 
       .trvk_heap_base_addr_i     (32'h00000000),
 

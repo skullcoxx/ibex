@@ -66,11 +66,6 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   input  logic                                                         clk_i,
   input  logic                                                         rst_ni,
 
-  // External random-word interface for the Boolean masking extension.
-  input  logic [31:0]                                                  mask_rnd_data_i,
-  input  logic                                                         mask_rnd_valid_i,
-  output logic                                                         mask_rnd_req_o,
-
   // enable all clock gates for testing
   input  logic                                                         test_en_i,
   input  prim_ram_1p_pkg::ram_1p_cfg_req_t [ibex_pkg::IC_NUM_WAYS-1:0] ram_cfg_icache_tag_i,
@@ -415,10 +410,6 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   ) u_ibex_core (
     .clk_i(clk),
     .rst_ni,
-
-    .mask_rnd_data_i,
-    .mask_rnd_valid_i,
-    .mask_rnd_req_o,
 
     .hart_id_i,
     .boot_addr_i,
@@ -1167,10 +1158,6 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     ) u_ibex_lockstep (
       .clk_i                    (clk),
       .rst_ni                   (rst_ni),
-
-      .mask_rnd_data_i          (mask_rnd_data_i),
-      .mask_rnd_valid_i         (mask_rnd_valid_i),
-      .mask_rnd_req_i           (mask_rnd_req_o),
 
       .hart_id_i                (hart_id_local),
       .boot_addr_i              (boot_addr_local),
