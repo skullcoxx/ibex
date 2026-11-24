@@ -321,7 +321,7 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
 
   // Boolean masking ID/EX handshake and two-share operands/results.
   logic        mask_start_id;
-  logic [2:0]  mask_op_id;
+  logic [3:0]  mask_op_id;
   logic [31:0] mask_scalar_id;
   logic [31:0] mask_x0_id, mask_x1_id, mask_y0_id, mask_y1_id;
   logic        mask_result_valid_ex;

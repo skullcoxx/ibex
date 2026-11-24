@@ -171,7 +171,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
 
   // Boolean masking execution interface. The ID stage sequences operands and writes.
   output logic                      mask_start_o,
-  output logic [2:0]                mask_op_o,
+  output logic [3:0]                mask_op_o,
   output logic [31:0]               mask_scalar_o,
   output logic [31:0]               mask_x0_o,
   output logic [31:0]               mask_x1_o,
@@ -310,7 +310,8 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   assign rf_ren_a = instr_valid_i & ~instr_fetch_err_i & ~illegal_insn_o & rf_ren_a_dec;
   assign rf_ren_b = instr_valid_i & ~instr_fetch_err_i & ~illegal_insn_o &
                     (rf_ren_b_dec | (mask_en_id &&
-                     (mask_op_id inside {3'b001, 3'b010, 3'b011, 3'b101})));
+                     (mask_op_id inside {4'b0001, 4'b0010, 4'b0011, 4'b0101,
+                                         4'b0100, 4'b0110, 4'b0111, 4'b1000, 4'b1001})));
 
   assign rf_ren_a_o = rf_ren_a;
   assign rf_ren_b_o = rf_ren_b;
@@ -341,7 +342,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
 
   // Boolean masking decode controls and decoder-side register addresses.
   logic        mask_en_id;
-  logic [2:0]  mask_op_id;
+  logic [3:0]  mask_op_id;
   logic [4:0]  rf_raddr_a_dec;
   logic [4:0]  rf_raddr_b_dec;
   logic [4:0]  rf_waddr_dec;
@@ -686,10 +687,13 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
       unique case (mask_state_q)
         MASK_IDLE: begin
           if (instr_executing) begin
-            if (mask_op_id == 3'b000) begin // mask: scalar source
+            if ((mask_op_id == 4'b0000) || (mask_op_id == 4'b1010)) begin
+              // mask: scalar source; rbgsamp: no source
               mask_state_d = MASK_START;
             end else begin
-              mask_state_d = (mask_op_id == 3'b011) ? MASK_READ_B : MASK_START;
+              // xor/and/ior need a second source pair
+              mask_state_d = (mask_op_id inside {4'b0011, 4'b0100, 4'b0110}) ?
+                             MASK_READ_B : MASK_START;
             end
           end
         end
@@ -702,7 +706,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
         end
         MASK_WAIT: begin
           if (mask_result_valid_i && instr_executing) begin
-            mask_state_d = (mask_op_id == 3'b001) ? MASK_WRITE_SCALAR : MASK_WRITE0;
+            mask_state_d = (mask_op_id inside {4'b0001, 4'b1010}) ? MASK_WRITE_SCALAR : MASK_WRITE0;
           end
         end
         MASK_WRITE0: begin
@@ -742,11 +746,13 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
       if (instr_executing) begin
         mask_state_q <= mask_state_d;
         if (mask_state_q == MASK_IDLE && mask_en_id) begin
-          if (mask_op_id == 3'b000) begin
+          if (mask_op_id == 4'b0000) begin
             mask_scalar_q <= rf_rdata_a_fwd;
           end else begin
             mask_x0_q <= rf_rdata_a_fwd;
             mask_x1_q <= rf_rdata_b_fwd;
+            // Shift/rotate amount is the instruction immediate (unused by other ops).
+            mask_scalar_q <= {27'b0, instr_rdata_i[24:20]};
           end
         end
         if (mask_state_q == MASK_READ_B) begin
@@ -769,8 +775,10 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
     rf_raddr_b_o = rf_raddr_b_dec;
     if (mask_active) begin
       unique case (mask_op_id)
-        3'b001, 3'b010, 3'b011, 3'b101: begin
-          if ((mask_op_id == 3'b011) && (mask_state_q == MASK_READ_B)) begin
+        4'b0001, 4'b0010, 4'b0011, 4'b0101,
+        4'b0100, 4'b0110, 4'b0111, 4'b1000, 4'b1001: begin
+          if ((mask_op_id inside {4'b0011, 4'b0100, 4'b0110}) &&
+              (mask_state_q == MASK_READ_B)) begin
             rf_raddr_a_o = mask_pair_b_base;
             rf_raddr_b_o = mask_pair_b_base + 5'd1;
           end else begin
@@ -778,7 +786,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
             rf_raddr_b_o = mask_pair_base + 5'd1;
           end
         end
-        default: ; // MASK reads scalar rs1 using the decoder address.
+        default: ; // mask reads scalar rs1 via the decoder address; rbgsamp reads nothing.
       endcase
     end
   end

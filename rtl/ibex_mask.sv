@@ -2,6 +2,14 @@
 // Functional two-share Boolean masking unit.
 // This is a functional prototype: the random input must be supplied by a
 // suitable entropy/RBG subsystem before any security claim can be made.
+//
+// Operations (op_i):
+//   mask, unmask, remask, xor, not, and, ior, sll, srl, ror, rbgsamp.
+// AND/IOR follow Algorithms 7 and 8 of the masking-ISE paper (no fresh
+// randomness; the inputs must be independent). Shifts fill the vacated bits
+// with the same random bits in both shares (Algorithms 12/13); rotates act on
+// each share separately (Algorithm 14). The shift/rotate amount arrives on
+// scalar_i[4:0]. rbgsamp returns one random word in result0.
 module ibex_mask #(
   parameter int unsigned XLEN = 32
 ) (
@@ -9,7 +17,7 @@ module ibex_mask #(
   input  logic              rst_ni,
 
   input  logic              start_i,
-  input  logic [2:0]        op_i,
+  input  logic [3:0]        op_i,
   input  logic [XLEN-1:0]   scalar_i,
   input  logic [XLEN-1:0]   x0_i,
   input  logic [XLEN-1:0]   x1_i,
@@ -28,13 +36,17 @@ module ibex_mask #(
   output logic              illegal_op_o
 );
 
-  localparam logic [2:0] OP_MASK   = 3'b000;
-  localparam logic [2:0] OP_UNMASK = 3'b001;
-  localparam logic [2:0] OP_REMASK = 3'b010;
-  localparam logic [2:0] OP_XOR    = 3'b011;
-  localparam logic [2:0] OP_NOT    = 3'b101;
-  // OP_AND is intentionally unsupported until the paper's DOM/randomness
-  // schedule is implemented and verified.
+  localparam logic [3:0] OP_MASK   = 4'b0000;
+  localparam logic [3:0] OP_UNMASK = 4'b0001;
+  localparam logic [3:0] OP_REMASK = 4'b0010;
+  localparam logic [3:0] OP_XOR    = 4'b0011;
+  localparam logic [3:0] OP_AND    = 4'b0100;
+  localparam logic [3:0] OP_NOT    = 4'b0101;
+  localparam logic [3:0] OP_IOR    = 4'b0110;
+  localparam logic [3:0] OP_SLL    = 4'b0111;
+  localparam logic [3:0] OP_SRL    = 4'b1000;
+  localparam logic [3:0] OP_ROR    = 4'b1001;
+  localparam logic [3:0] OP_RBG    = 4'b1010;
 
   typedef enum logic [1:0] {
     IDLE,
@@ -45,9 +57,22 @@ module ibex_mask #(
   state_e state_q, state_d;
   logic [XLEN-1:0] result0_q, result1_q;
   logic            illegal_q;
-  logic [2:0]      op_q;
+  logic [3:0]      op_q;
   logic [XLEN-1:0] scalar_q, x0_q, x1_q, y0_q, y1_q;
 
+  function automatic logic [XLEN-1:0] ror_word(input logic [XLEN-1:0] v,
+                                                input logic [4:0]      sh);
+    logic [4:0] inv_sh;
+    begin
+      inv_sh   = ~sh + 5'd1;                   // (32 - sh) mod 32; sh = 0 gives v | v = v
+      ror_word = (v >> sh) | (v << inv_sh);
+    end
+  endfunction
+
+  // Bits that take random fill after a shift by scalar_q[4:0].
+  logic [XLEN-1:0] sll_fill_mask, srl_fill_mask;
+  assign sll_fill_mask = (XLEN'(1) << scalar_q[4:0]) - XLEN'(1);
+  assign srl_fill_mask = ~({XLEN{1'b1}} >> scalar_q[4:0]);
 
   always_comb begin
     state_d = state_q;
@@ -62,8 +87,9 @@ module ibex_mask #(
       IDLE: begin
         if (start_i) begin
           case (op_i)
-            OP_UNMASK: state_d = DONE;
-            OP_MASK, OP_REMASK, OP_XOR, OP_NOT: state_d = WAIT_RANDOM;
+            OP_UNMASK, OP_AND, OP_IOR, OP_ROR: state_d = DONE;
+            OP_MASK, OP_REMASK, OP_XOR, OP_NOT,
+            OP_SLL, OP_SRL, OP_RBG:            state_d = WAIT_RANDOM;
             default: state_d = DONE;
           endcase
         end
@@ -110,7 +136,19 @@ module ibex_mask #(
             result0_q <= x0_i ^ x1_i;
             result1_q <= '0;
           end
-          OP_MASK, OP_REMASK, OP_XOR, OP_NOT: begin
+          OP_AND: begin // Algorithm 7
+            result1_q <= (x1_i & y1_i) ^ (x1_i | ~y0_i);
+            result0_q <= (x0_i & y1_i) ^ (x0_i | ~y0_i);
+          end
+          OP_IOR: begin // Algorithm 8
+            result1_q <= (x1_i & y1_i) ^ (x1_i | y0_i);
+            result0_q <= (x0_i | y1_i) ^ (x0_i & y0_i);
+          end
+          OP_ROR: begin // Algorithm 14
+            result0_q <= ror_word(x0_i, scalar_i[4:0]);
+            result1_q <= ror_word(x1_i, scalar_i[4:0]);
+          end
+          OP_MASK, OP_REMASK, OP_XOR, OP_NOT, OP_SLL, OP_SRL, OP_RBG: begin
             // Operands and operation are captured above on start_i.
             result0_q <= '0;
             result1_q <= '0;
@@ -142,6 +180,18 @@ module ibex_mask #(
             // ~(x0 ^ x1), implementing Boolean NOT.
             result0_q <= x0_q ^ rnd_data_i;
             result1_q <= ~x1_q ^ rnd_data_i;
+          end
+          OP_SLL: begin // Algorithm 12: vacated low bits take the same random bits
+            result0_q <= (x0_q << scalar_q[4:0]) | (rnd_data_i & sll_fill_mask);
+            result1_q <= (x1_q << scalar_q[4:0]) | (rnd_data_i & sll_fill_mask);
+          end
+          OP_SRL: begin // Algorithm 13: vacated high bits take the same random bits
+            result0_q <= (x0_q >> scalar_q[4:0]) | (rnd_data_i & srl_fill_mask);
+            result1_q <= (x1_q >> scalar_q[4:0]) | (rnd_data_i & srl_fill_mask);
+          end
+          OP_RBG: begin
+            result0_q <= rnd_data_i;
+            result1_q <= '0;
           end
           default: begin
             result0_q <= '0;

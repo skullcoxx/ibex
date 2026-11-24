@@ -1,4 +1,4 @@
-// End-to-end test of the Boolean-masking ISE (mask / unmask / remask / not / xor)
+// End-to-end test of the Boolean-masking ISE (mask / unmask / remask / not / xor / and / ior / shifts / rotate / rbgsamp)
 // running on the Ibex simple system with the LFSR random source.
 #include <stdint.h>
 #include "simple_system_common.h"
@@ -9,6 +9,21 @@ extern uint32_t mask_not_test(uint32_t x);
 extern void     mask_shares_test(uint32_t x, uint32_t *s);
 extern void     mask_remask_shares_test(uint32_t x, uint32_t *s);
 extern uint32_t plain_xor_test(uint32_t x, uint32_t y);
+extern uint32_t mask_and_test(uint32_t x, uint32_t y);
+extern uint32_t mask_ior_test(uint32_t x, uint32_t y);
+extern uint32_t mask_rbg_test(void);
+
+#define DECL_SHIFT(n) \
+  extern uint32_t mask_sll_##n(uint32_t); \
+  extern uint32_t mask_srl_##n(uint32_t); \
+  extern uint32_t mask_ror_##n(uint32_t);
+DECL_SHIFT(0) DECL_SHIFT(1) DECL_SHIFT(7) DECL_SHIFT(13) DECL_SHIFT(31)
+
+typedef uint32_t (*unary_fn)(uint32_t);
+static const unsigned shift_amounts[] = {0, 1, 7, 13, 31};
+static const unary_fn sll_fns[] = {mask_sll_0, mask_sll_1, mask_sll_7, mask_sll_13, mask_sll_31};
+static const unary_fn srl_fns[] = {mask_srl_0, mask_srl_1, mask_srl_7, mask_srl_13, mask_srl_31};
+static const unary_fn ror_fns[] = {mask_ror_0, mask_ror_1, mask_ror_7, mask_ror_13, mask_ror_31};
 
 static uint32_t rng_state = 0x1234ABCDu;
 static uint32_t xorshift32(void) {
@@ -55,6 +70,16 @@ static void test_value(uint32_t x, uint32_t y) {
   mask_remask_shares_test(x, s);
   check((s[2] ^ s[3]) == x, "remask changed the value", s[2], s[3]);
   check(s[2] != s[0], "remask did not change share0", s[2], s[0]);
+
+  check(mask_and_test(x, y) == (x & y), "and", x, y);
+  check(mask_ior_test(x, y) == (x | y), "ior", x, y);
+
+  for (unsigned k = 0; k < sizeof(shift_amounts) / sizeof(shift_amounts[0]); k++) {
+    unsigned n = shift_amounts[k];
+    check(sll_fns[k](x) == (x << n), "sll", x, n);
+    check(srl_fns[k](x) == (x >> n), "srl", x, n);
+    check(ror_fns[k](x) == ((x >> n) | (x << ((32u - n) & 31u))), "ror", x, n);
+  }
 }
 
 int main(void) {
@@ -63,6 +88,11 @@ int main(void) {
   unsigned i;
 
   puts("\nBoolean masking ISE end-to-end test\n");
+
+  {
+    uint32_t r0 = mask_rbg_test(), r1 = mask_rbg_test(), r2 = mask_rbg_test();
+    check(r0 != r1 && r1 != r2 && r0 != 0, "rbgsamp returns fresh words", r0, r1);
+  }
 
   for (i = 0; i < sizeof(corner) / sizeof(corner[0]); i++)
     test_value(corner[i], corner[(i + 1) % (sizeof(corner) / sizeof(corner[0]))]);
@@ -85,7 +115,7 @@ int main(void) {
     puts("\ncycles per plain xor call: ");
     puthex((t2 - t1) / 32);
     puts("\n");
-    check(acc == acc, "keep acc", acc, 0);
+    if (acc == 0xFFFFFFFFu) puts(" ");  // keep acc live
   }
 
   puts("checks: "); puthex(checks);

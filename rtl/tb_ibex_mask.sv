@@ -2,19 +2,21 @@
 
 module tb_ibex_mask;
   localparam int XLEN = 32;
-  localparam logic [2:0] OP_MASK   = 3'b000;
-  localparam logic [2:0] OP_UNMASK = 3'b001;
-  localparam logic [2:0] OP_REMASK = 3'b010;
-  localparam logic [2:0] OP_XOR    = 3'b011;
-  localparam logic [2:0] OP_NOT    = 3'b101;
-  localparam logic [2:0] OP_AND    = 3'b100; // reserved/unsupported in this milestone
+  localparam logic [3:0] OP_MASK = 4'b0000;
+  localparam logic [3:0] OP_UNMASK = 4'b0001;
+  localparam logic [3:0] OP_REMASK = 4'b0010;
+  localparam logic [3:0] OP_XOR = 4'b0011;
+  localparam logic [3:0] OP_NOT = 4'b0101;
+  localparam logic [3:0] OP_AND = 4'b0100;
+  localparam logic [3:0] OP_IOR = 4'b0110;
+  localparam logic [3:0] OP_BAD = 4'b1111;
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;
   always #5 clk = ~clk;
 
   logic start;
-  logic [2:0] op;
+  logic [3:0] op;
   logic [31:0] scalar, x0, x1, y0, y1;
   logic rnd_req, rnd_valid;
   logic [31:0] rnd_data;
@@ -35,7 +37,7 @@ module tb_ibex_mask;
   );
 
   task automatic run_op(
-    input logic [2:0] which,
+    input logic [3:0] which,
     input logic [31:0] s,
     input logic [31:0] ax0, ax1, by0, by1,
     input logic [31:0] random_word,
@@ -51,7 +53,7 @@ module tb_ibex_mask;
       @(negedge clk);
       start = 1'b0;
 
-      if (which != OP_UNMASK) begin
+      if (!(which inside {OP_UNMASK, OP_AND, OP_IOR})) begin
         wait (rnd_req === 1'b1);
         @(negedge clk);
         rnd_valid = 1'b1;
@@ -116,17 +118,26 @@ module tb_ibex_mask;
       $fatal(1, "NOT recombination failed");
     end
 
-    // AND must be rejected until its DOM implementation is available.
+    // AND / IOR (paper Algorithms 7 and 8); no fresh randomness is used.
+    a = 32'hF0F00F0F; b = 32'h12345678; c = 32'h0FF0FF00; d = 32'h87654321;
+    run_op(OP_AND, 0, a, b, c, d, 0,
+           ((a & d) ^ (a | ~c)), ((b & d) ^ (b | ~c)));
+    if ((result0 ^ result1) !== ((a ^ b) & (c ^ d))) $fatal(1, "AND recombination failed");
+    run_op(OP_IOR, 0, a, b, c, d, 0,
+           ((a | d) ^ (a & c)), ((b & d) ^ (b | c)));
+    if ((result0 ^ result1) !== ((a ^ b) | (c ^ d))) $fatal(1, "IOR recombination failed");
+
+    // An undefined opcode must be rejected.
     @(negedge clk);
-    op = OP_AND; start = 1'b1;
+    op = OP_BAD; start = 1'b1;
     @(negedge clk); start = 1'b0;
     wait (result_valid === 1'b1);
     #1;
-    if (!illegal_op) $fatal(1, "AND should be unsupported");
+    if (!illegal_op) $fatal(1, "undefined op should be rejected");
     @(negedge clk); result_ready = 1'b1;
     @(negedge clk); result_ready = 1'b0;
 
-    $display("PASS: mask/unmask/remask/xor/not; AND rejected");
+    $display("PASS: mask/unmask/remask/xor/not/and/ior; undefined op rejected");
     $finish;
   end
 

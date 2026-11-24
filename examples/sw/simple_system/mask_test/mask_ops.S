@@ -28,6 +28,30 @@
   .word 0x0B | ((\pd) << 8) | ((\px) << 16) | ((\py) << 21) | (4 << 12) | (0x40 << 25)
 .endm
 
+.macro MASK_AND pd, px, py        # pair[pd]  = pair[px] & pair[py]
+  .word 0x0B | ((\pd) << 8) | ((\px) << 16) | ((\py) << 21) | (7 << 12) | (0x40 << 25)
+.endm
+
+.macro MASK_IOR pd, px, py        # pair[pd]  = pair[px] | pair[py]
+  .word 0x0B | ((\pd) << 8) | ((\px) << 16) | ((\py) << 21) | (6 << 12) | (0x40 << 25)
+.endm
+
+.macro MASK_SLLI pd, ps, sh       # pair[pd]  = pair[ps] << sh
+  .word 0x0B | ((\pd) << 8) | ((\ps) << 16) | ((\sh) << 20) | (0 << 12) | (0x60 << 25)
+.endm
+
+.macro MASK_SRLI pd, ps, sh       # pair[pd]  = pair[ps] >> sh (logical)
+  .word 0x0B | ((\pd) << 8) | ((\ps) << 16) | ((\sh) << 20) | (1 << 12) | (0x60 << 25)
+.endm
+
+.macro MASK_RORI pd, ps, sh       # pair[pd]  = pair[ps] rotated right by sh
+  .word 0x0B | ((\pd) << 8) | ((\ps) << 16) | ((\sh) << 20) | (2 << 12) | (0x60 << 25)
+.endm
+
+.macro MASK_RBGSAMP rd            # x[rd] = one random word (custom encoding in this work)
+  .word 0x0B | ((\rd) << 7) | (0x08 << 20)
+.endm
+
 .section .text
 .align 2
 
@@ -72,4 +96,48 @@ mask_remask_shares_test:
 .global plain_xor_test             # uint32_t (uint32_t x, uint32_t y): unmasked reference for cycle counts
 plain_xor_test:
   xor a0, a0, a1
+  ret
+
+.global mask_and_test              # uint32_t (uint32_t x, uint32_t y)
+mask_and_test:
+  MASK_MASK   3, 10
+  MASK_MASK   7, 11
+  MASK_AND    6, 3, 7
+  MASK_UNMASK 10, 6
+  ret
+
+.global mask_ior_test              # uint32_t (uint32_t x, uint32_t y)
+mask_ior_test:
+  MASK_MASK   3, 10
+  MASK_MASK   7, 11
+  MASK_IOR    6, 3, 7
+  MASK_UNMASK 10, 6
+  ret
+
+# Shift/rotate amounts are immediates, so one wrapper per tested amount:
+# mask_sll_<n>, mask_srl_<n>, mask_ror_<n>   uint32_t (uint32_t x)
+.irp SH, 0, 1, 7, 13, 31
+.global mask_sll_\SH
+mask_sll_\SH:
+  MASK_MASK   3, 10
+  MASK_SLLI   6, 3, \SH
+  MASK_UNMASK 10, 6
+  ret
+.global mask_srl_\SH
+mask_srl_\SH:
+  MASK_MASK   3, 10
+  MASK_SRLI   6, 3, \SH
+  MASK_UNMASK 10, 6
+  ret
+.global mask_ror_\SH
+mask_ror_\SH:
+  MASK_MASK   3, 10
+  MASK_RORI   6, 3, \SH
+  MASK_UNMASK 10, 6
+  ret
+.endr
+
+.global mask_rbg_test              # uint32_t (void): one random word
+mask_rbg_test:
+  MASK_RBGSAMP 10
   ret

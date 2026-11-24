@@ -35,7 +35,7 @@ module ibex_ex_block #(
 
   // Two-share Boolean masking unit (independent of the scalar EX result).
   input  logic                  mask_start_i,
-  input  logic [2:0]            mask_op_i,
+  input  logic [3:0]            mask_op_i,
   input  logic [31:0]           mask_scalar_i,
   input  logic [31:0]           mask_x0_i,
   input  logic [31:0]           mask_x1_i,

@@ -116,7 +116,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
 
   // Boolean masking extension (execution and paired writeback handled later)
   output logic                 mask_en_o,
-  output logic [2:0]           mask_op_o
+  output logic [3:0]           mask_op_o
 );
 
   import ibex_pkg::*;
@@ -213,7 +213,10 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
                              (raddr_b[4]   && rf_ren_b_o) ||
                              (instr_rd[4]  && rf_we_or_load) ||
                              // unmask writes through the masking FSM, not rf_we.
-                             ((opcode == OPCODE_MASK) && (instr[14:12] == 3'b001) &&
+                             ((opcode == OPCODE_MASK) && (instr[31:25] == 7'b0000000) &&
+                              (instr[14:12] == 3'b000) &&
+                              (((instr[24:20] == 5'b00011) && !instr[15]) ||
+                               (instr[24:20] == 5'b01000)) &&
                               instr_rd[4]));
   end else begin : gen_16reg_check_inactive
     assign illegal_reg_16 = 1'b0;
@@ -250,7 +253,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
     aes_bs_o                = 2'b00;
     aes_op_o                = 2'b00;
     mask_en_o               = 1'b0;
-    mask_op_o               = 3'b000;
+    mask_op_o               = 4'b0000;
 
     rf_wdata_sel_o          = RF_WD_EX;
     rf_we                   = 1'b0;
@@ -562,7 +565,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
                                  (cheriot_enable_i == IbexMuBiOn))) &&
                                 (instr[11:8] > 4'd7));
                 mask_en_o  = 1'b1;
-                mask_op_o  = 3'b000;
+                mask_op_o  = 4'b0000;
                 rf_ren_a_o = 1'b1;
               end
               5'b00011: begin
@@ -571,7 +574,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
                                    (cheriot_enable_i == IbexMuBiOn))) &&
                                   (instr[19:16] > 4'd7));
                   mask_en_o  = 1'b1;
-                  mask_op_o  = 3'b001;
+                  mask_op_o  = 4'b0001;
                   rf_ren_a_o = 1'b1;
                   rf_ren_b_o = 1'b1;
                 end else begin // mask.b.remask: pair rs1 -> pair rd
@@ -581,10 +584,15 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
                                   ((instr[11:8] > 4'd7) ||
                                    (instr[19:16] > 4'd7)));
                   mask_en_o  = 1'b1;
-                  mask_op_o  = 3'b010;
+                  mask_op_o  = 4'b0010;
                   rf_ren_a_o = 1'b1;
                   rf_ren_b_o = 1'b1;
                 end
+              end
+              5'b01000: begin // mask.b.rbgsamp (custom encoding): scalar rd <- random word
+                illegal_insn = (instr[19:15] != 5'b00000);
+                mask_en_o  = 1'b1;
+                mask_op_o  = 4'b1010;
               end
               default: illegal_insn = 1'b1;
             endcase
@@ -597,7 +605,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
                              (cheriot_enable_i == IbexMuBiOn))) &&
                             ((instr[11:8] > 4'd7) || (instr[19:16] > 4'd7)));
             mask_en_o  = 1'b1;
-            mask_op_o  = 3'b101;
+            mask_op_o  = 4'b0101;
             rf_ren_a_o = 1'b1;
             rf_ren_b_o = 1'b1;
           end
@@ -611,12 +619,44 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
                              (instr[19:16] > 4'd7) ||
                              (instr[24:21] > 4'd7)));
             mask_en_o  = 1'b1;
-            mask_op_o  = 3'b011;
+            mask_op_o  = 4'b0011;
             rf_ren_a_o = 1'b1;
             rf_ren_b_o = 1'b1;
           end
 
-          // AND and IOR are deliberately not decoded by this prototype yet.
+          {7'b1000000, 3'b111},  // mask.b.and
+          {7'b1000000, 3'b110}: begin // mask.b.ior
+            illegal_insn = instr[20] || instr[15] || instr[7] ||
+                           (instr[11:8] == 4'd0) ||
+                           ((RV32E || (CheriLimit16Regs &&
+                             (cheriot_enable_i == IbexMuBiOn))) &&
+                            ((instr[11:8] > 4'd7) ||
+                             (instr[19:16] > 4'd7) ||
+                             (instr[24:21] > 4'd7)));
+            mask_en_o  = 1'b1;
+            mask_op_o  = (instr[14:12] == 3'b111) ? 4'b0100 : 4'b0110;
+            rf_ren_a_o = 1'b1;
+            rf_ren_b_o = 1'b1;
+          end
+
+          {7'b1100000, 3'b000},  // mask.b.slli
+          {7'b1100000, 3'b001},  // mask.b.srli
+          {7'b1100000, 3'b010}: begin // mask.b.rori
+            illegal_insn = instr[15] || instr[7] || (instr[11:8] == 4'd0) ||
+                           ((RV32E || (CheriLimit16Regs &&
+                             (cheriot_enable_i == IbexMuBiOn))) &&
+                            ((instr[11:8] > 4'd7) || (instr[19:16] > 4'd7)));
+            mask_en_o  = 1'b1;
+            unique case (instr[14:12])
+              3'b000:  mask_op_o = 4'b0111;
+              3'b001:  mask_op_o = 4'b1000;
+              default: mask_op_o = 4'b1001;
+            endcase
+            rf_ren_a_o = 1'b1;
+            rf_ren_b_o = 1'b1;
+          end
+
+          // mask.b.add / mask.b.sub are not implemented yet.
           default: illegal_insn = 1'b1;
         endcase
       end
