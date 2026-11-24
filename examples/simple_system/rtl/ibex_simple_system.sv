@@ -44,13 +44,23 @@
 
 module ibex_simple_system (
   input IO_CLK,
-  input IO_RST_N,
-
-  // Masking random interface
-  input  logic [31:0] mask_rnd_data_i,
-  input  logic        mask_rnd_valid_i,
-  output logic        mask_rnd_req_o
+  input IO_RST_N
 );
+
+  // Masking random interface, driven by an on-chip LFSR (see ibex_mask_lfsr.sv)
+  logic [31:0] mask_rnd_data;
+  logic        mask_rnd_valid;
+  // The LFSR is always ready, so the request strobe is intentionally unused.
+  // verilator lint_off UNUSEDSIGNAL
+  logic        mask_rnd_req;
+  // verilator lint_on UNUSEDSIGNAL
+
+  ibex_mask_lfsr u_mask_lfsr (
+    .clk_i       (IO_CLK),
+    .rst_ni      (IO_RST_N),
+    .rnd_data_o  (mask_rnd_data),
+    .rnd_valid_o (mask_rnd_valid)
+  );
 
   parameter bit                 SecureIbex               = 1'b0;
   parameter int unsigned        LockstepOffset           = 1;
@@ -252,9 +262,9 @@ module ibex_simple_system (
       .boot_addr_i               (32'h00100000),
 
       // Masking random interface
-      .mask_rnd_data_i           (mask_rnd_data_i),
-      .mask_rnd_valid_i          (mask_rnd_valid_i),
-      .mask_rnd_req_o            (mask_rnd_req_o),
+      .mask_rnd_data_i           (mask_rnd_data),
+      .mask_rnd_valid_i          (mask_rnd_valid),
+      .mask_rnd_req_o            (mask_rnd_req),
 
       .trvk_heap_base_addr_i     (32'h00000000),
 
