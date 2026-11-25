@@ -303,6 +303,10 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   rf_wd_sel_e  rf_wdata_sel;
   logic        rf_we_dec, rf_we_raw;
   logic        rf_ren_a, rf_ren_b;
+  // Boolean masking decode controls (declared before first use for strict tools).
+  logic        mask_en_id;
+  logic [3:0]  mask_op_id;
+
   logic        rf_ren_a_dec, rf_ren_b_dec;
   logic        rf_we_or_load;
 
@@ -341,8 +345,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   logic [1:0]  aes_op_id;
 
   // Boolean masking decode controls and decoder-side register addresses.
-  logic        mask_en_id;
-  logic [3:0]  mask_op_id;
   logic [4:0]  rf_raddr_a_dec;
   logic [4:0]  rf_raddr_b_dec;
   logic [4:0]  rf_waddr_dec;
