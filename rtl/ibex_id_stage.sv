@@ -304,6 +304,8 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   logic        rf_we_dec, rf_we_raw;
   logic        rf_ren_a, rf_ren_b;
   // Boolean masking decode controls (declared before first use for strict tools).
+
+  // Boolean masking decode controls (declared before first use for strict tools).
   logic        mask_en_id;
   logic [3:0]  mask_op_id;
 
