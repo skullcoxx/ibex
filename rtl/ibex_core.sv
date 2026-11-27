@@ -306,6 +306,7 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
 
   // ALU Control
   alu_op_e     alu_operator_ex;
+  logic [1:0]  aes_bs_ex;
   logic [31:0] alu_operand_a_ex;
   logic [31:0] alu_operand_b_ex;
 
@@ -722,6 +723,7 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     .lsu_resp_valid_i(lsu_resp_valid),
 
     .alu_operator_ex_o (alu_operator_ex),
+    .aes_bs_ex_o                  ( aes_bs_ex              ),
     .alu_operand_a_ex_o(alu_operand_a_ex),
     .alu_operand_b_ex_o(alu_operand_b_ex),
 
@@ -872,6 +874,7 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
 
     // ALU signal from ID stage
     .alu_operator_i (alu_operator_ex),
+    .aes_bs_i                     ( aes_bs_ex              ),
     .alu_operand_a_i(alu_operand_a_ex),
     .alu_operand_b_i(alu_operand_b_ex),
 

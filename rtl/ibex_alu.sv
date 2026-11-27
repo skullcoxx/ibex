@@ -10,6 +10,7 @@ module ibex_alu #(
   parameter ibex_pkg::rv32b_e RV32B = ibex_pkg::RV32BNone
 ) (
   input  ibex_pkg::alu_op_e operator_i,
+  input  logic [1:0]              aes_bs_i,
   input  logic [31:0]       operand_a_i,
   input  logic [31:0]       operand_b_i,
 
@@ -820,10 +821,29 @@ module ibex_alu #(
   // Result mux //
   ////////////////
 
+  logic [31:0] aes_result;
+  logic        aes_fwd, aes_mix;
+
+  assign aes_fwd = (operator_i == ALU_AES_ENCS) || (operator_i == ALU_AES_ENCSM);
+  assign aes_mix = (operator_i == ALU_AES_ENCSM) || (operator_i == ALU_AES_DECSM);
+
+  ibex_aes_v3 u_aes_v3 (
+    .rs1_i (operand_a_i),
+    .rs2_i (operand_b_i),
+    .bs_i  (aes_bs_i),
+    .fwd_i (aes_fwd),
+    .mix_i (aes_mix),
+    .rd_o  (aes_result)
+  );
+
   always_comb begin
     result_o   = '0;
 
     unique case (operator_i)
+      ALU_AES_ENCS,
+      ALU_AES_ENCSM,
+      ALU_AES_DECS,
+      ALU_AES_DECSM: result_o = aes_result;
       // Bitwise Logic Operations (negate: RV32B)
       ALU_XOR,  ALU_XNOR,
       ALU_OR,   ALU_ORN,

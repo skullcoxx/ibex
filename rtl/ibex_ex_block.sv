@@ -18,6 +18,7 @@ module ibex_ex_block #(
 
   // ALU
   input  ibex_pkg::alu_op_e     alu_operator_i,
+  input  logic [1:0]              aes_bs_i,
   input  logic [31:0]           alu_operand_a_i,
   input  logic [31:0]           alu_operand_b_i,
 
@@ -111,6 +112,7 @@ module ibex_ex_block #(
     .RV32B(RV32B)
   ) alu_i (
     .operator_i         (alu_operator_i),
+    .aes_bs_i            ( aes_bs_i            ),
     .operand_a_i        (alu_operand_a_i),
     .operand_b_i        (alu_operand_b_i),
     .multdiv_operand_a_i(multdiv_alu_operand_a),

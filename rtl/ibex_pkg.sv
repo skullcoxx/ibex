@@ -168,7 +168,12 @@ package ibex_pkg;
     // RV32B
     ALU_CLMUL,
     ALU_CLMULR,
-    ALU_CLMULH
+    ALU_CLMULH,
+
+    ALU_AES_ENCS,
+    ALU_AES_ENCSM,
+    ALU_AES_DECS,
+    ALU_AES_DECSM
   } alu_op_e;
 
   typedef enum logic [1:0] {

@@ -76,6 +76,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   input  logic                      lsu_resp_valid_i, // LSU has valid output, or is done
   // ALU
   output ibex_pkg::alu_op_e         alu_operator_ex_o,
+  output logic [1:0]              aes_bs_ex_o,
   output logic [31:0]               alu_operand_a_ex_o,
   output logic [31:0]               alu_operand_b_ex_o,
 
@@ -526,6 +527,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
 
     // ALU
     .alu_operator_o    (alu_operator),
+    .aes_bs_o                 ( aes_bs_ex_o             ),
     .alu_op_a_mux_sel_o(alu_op_a_mux_sel_dec),
     .alu_op_b_mux_sel_o(alu_op_b_mux_sel_dec),
 

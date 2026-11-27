@@ -107,7 +107,10 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
   output cheriot_adder_a_sel_e   cheriot_adder_a_sel_o,
   output cheriot_adder_b_sel_e   cheriot_adder_b_sel_o,
   output cheriot_setaddr_sel_e   cheriot_setaddr_sel_o,
-  output cheriot_setbounds_sel_e cheriot_setbounds_sel_o
+  output cheriot_setbounds_sel_e cheriot_setbounds_sel_o,
+
+  //AES
+  output logic                   [1:0] aes_bs_o
 );
 
   import ibex_pkg::*;
@@ -139,6 +142,8 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
   // as the ALU is often on the more critical timing paths. instr is used for everything else.
   assign instr     = instr_rdata_i;
   assign instr_alu = instr_rdata_alu_i;
+
+  assign aes_bs_o = instr_alu[31:30];
 
   //////////////////////////////////////
   // Register and immediate selection //
@@ -628,6 +633,25 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
             multdiv_signed_mode_o = 2'b00;
             illegal_insn          = (RV32M == RV32MNone) ? 1'b1 : 1'b0;
           end
+
+          // Scalar AES V3 instructions (bs = instr[31:30] can be 2'b00..2'b11)
+          {7'b001_0001, 3'b000},
+          {7'b011_0001, 3'b000},
+          {7'b101_0001, 3'b000},
+          {7'b111_0001, 3'b000}, // aes32esi
+          {7'b001_0011, 3'b000},
+          {7'b011_0011, 3'b000},
+          {7'b101_0011, 3'b000},
+          {7'b111_0011, 3'b000}, // aes32esmi
+          {7'b001_0101, 3'b000},
+          {7'b011_0101, 3'b000},
+          {7'b101_0101, 3'b000},
+          {7'b111_0101, 3'b000}, // aes32dsi
+          {7'b001_0111, 3'b000},
+          {7'b011_0111, 3'b000},
+          {7'b101_0111, 3'b000},
+          {7'b111_0111, 3'b000}: illegal_insn = 1'b0; // aes32dsmi
+
           default: begin
             illegal_insn = 1'b1;
           end
@@ -1191,6 +1215,27 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
             alu_operator_o = ALU_ADD;
             div_sel_o      = (RV32M == RV32MNone) ? 1'b0 : 1'b1;
           end
+
+          // Scalar AES V3 instructions (bs = instr_alu[31:30] can be 2'b00..2'b11)
+          {7'b001_0001, 3'b000},
+          {7'b011_0001, 3'b000},
+          {7'b101_0001, 3'b000},
+          {7'b111_0001, 3'b000}: alu_operator_o = ALU_AES_ENCS;
+
+          {7'b001_0011, 3'b000},
+          {7'b011_0011, 3'b000},
+          {7'b101_0011, 3'b000},
+          {7'b111_0011, 3'b000}: alu_operator_o = ALU_AES_ENCSM;
+
+          {7'b001_0101, 3'b000},
+          {7'b011_0101, 3'b000},
+          {7'b101_0101, 3'b000},
+          {7'b111_0101, 3'b000}: alu_operator_o = ALU_AES_DECS;
+
+          {7'b001_0111, 3'b000},
+          {7'b011_0111, 3'b000},
+          {7'b101_0111, 3'b000},
+          {7'b111_0111, 3'b000}: alu_operator_o = ALU_AES_DECSM;
 
           default: ;
         endcase
