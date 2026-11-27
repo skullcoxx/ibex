@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Functional two-share Boolean masking unit.
+// Functional two-share Boolean masking unit (area-lean version).
 // This is a functional prototype: the random input must be supplied by a
 // suitable entropy/RBG subsystem before any security claim can be made.
 //
@@ -10,6 +10,13 @@
 // with the same random bits in both shares (Algorithms 12/13); rotates act on
 // each share separately (Algorithm 14). The shift/rotate amount arrives on
 // scalar_i[4:0]. rbgsamp returns one random word in result0.
+//
+// Interface contract (provided by the ID-stage sequencer): op_i, scalar_i and
+// the operand shares x0_i/x1_i/y0_i/y1_i are HELD STABLE from start_i until
+// result_ready_i. The unit therefore keeps no copy of them; results are
+// combinational functions of the held inputs and one registered random word.
+// SLL, SRL and ROR share one 32-bit rotator per share:
+//   rotate-left by n  ==  rotate-right by (-n), then replace wrapped bits.
 module ibex_mask #(
   parameter int unsigned XLEN = 32
 ) (
@@ -54,11 +61,48 @@ module ibex_mask #(
     DONE
   } state_e;
 
-  state_e state_q, state_d;
-  logic [XLEN-1:0] result0_q, result1_q;
-  logic            illegal_q;
-  logic [3:0]      op_q;
-  logic [XLEN-1:0] scalar_q, x0_q, x1_q, y0_q, y1_q;
+  state_e          state_q, state_d;
+  logic [XLEN-1:0] rnd_q;          // the only operand-side state: one registered random word
+  logic            op_needs_rnd;
+  logic            op_defined;
+
+  always_comb begin
+    op_needs_rnd = 1'b0;
+    op_defined   = 1'b1;
+    case (op_i)
+      OP_MASK, OP_REMASK, OP_XOR, OP_NOT, OP_SLL, OP_SRL, OP_RBG: op_needs_rnd = 1'b1;
+      OP_UNMASK, OP_AND, OP_IOR, OP_ROR:                          op_needs_rnd = 1'b0;
+      default:                                                     op_defined   = 1'b0;
+    endcase
+  end
+
+  always_comb begin
+    state_d   = state_q;
+    rnd_req_o = 1'b0;
+    case (state_q)
+      IDLE:        if (start_i) state_d = op_needs_rnd ? WAIT_RANDOM : DONE;
+      WAIT_RANDOM: begin
+        rnd_req_o = 1'b1;
+        if (rnd_valid_i) state_d = DONE;
+      end
+      DONE:        if (result_ready_i) state_d = IDLE;
+      default:     state_d = IDLE;
+    endcase
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      state_q <= IDLE;
+      rnd_q   <= '0;
+    end else begin
+      state_q <= state_d;
+      if (state_q == WAIT_RANDOM && rnd_valid_i) rnd_q <= rnd_data_i;
+    end
+  end
+
+  assign busy_o         = (state_q != IDLE);
+  assign result_valid_o = (state_q == DONE);
+  assign illegal_op_o   = !op_defined;
 
   function automatic logic [XLEN-1:0] ror_word(input logic [XLEN-1:0] v,
                                                 input logic [4:0]      sh);
@@ -69,138 +113,73 @@ module ibex_mask #(
     end
   endfunction
 
-  // Bits that take random fill after a shift by scalar_q[4:0].
+  // One rotator per share, shared by SLL / SRL / ROR.
+  logic [4:0]      sh, rot_amt;
+  logic [XLEN-1:0] rot0, rot1;
   logic [XLEN-1:0] sll_fill_mask, srl_fill_mask;
-  assign sll_fill_mask = (XLEN'(1) << scalar_q[4:0]) - XLEN'(1);
-  assign srl_fill_mask = ~({XLEN{1'b1}} >> scalar_q[4:0]);
+
+  assign sh      = scalar_i[4:0];
+  assign rot_amt = (op_i == OP_SLL) ? (5'd0 - sh) : sh;
+  assign rot0    = ror_word(x0_i, rot_amt);
+  assign rot1    = ror_word(x1_i, rot_amt);
+
+  // Bits that take random fill after a shift by sh.
+  assign sll_fill_mask = (XLEN'(1) << sh) - XLEN'(1);
+  assign srl_fill_mask = ~({XLEN{1'b1}} >> sh);
 
   always_comb begin
-    state_d = state_q;
-    rnd_req_o = 1'b0;
-    busy_o = (state_q != IDLE);
-    result_valid_o = (state_q == DONE);
-    result0_o = result0_q;
-    result1_o = result1_q;
-    illegal_op_o = illegal_q;
-
-    case (state_q)
-      IDLE: begin
-        if (start_i) begin
-          case (op_i)
-            OP_UNMASK, OP_AND, OP_IOR, OP_ROR: state_d = DONE;
-            OP_MASK, OP_REMASK, OP_XOR, OP_NOT,
-            OP_SLL, OP_SRL, OP_RBG:            state_d = WAIT_RANDOM;
-            default: state_d = DONE;
-          endcase
-        end
+    result0_o = '0;
+    result1_o = '0;
+    case (op_i)
+      OP_MASK: begin
+        result0_o = scalar_i ^ rnd_q;
+        result1_o = rnd_q;
       end
-
-      WAIT_RANDOM: begin
-        rnd_req_o = 1'b1;
-        if (rnd_valid_i) state_d = DONE;
+      OP_UNMASK: begin
+        result0_o = x0_i ^ x1_i;
       end
-
-      DONE: begin
-        if (result_ready_i) state_d = IDLE;
+      OP_REMASK: begin
+        result0_o = x0_i ^ rnd_q;
+        result1_o = x1_i ^ rnd_q;
       end
-
-      default: state_d = IDLE;
+      OP_XOR: begin
+        result0_o = x0_i ^ y0_i ^ rnd_q;
+        result1_o = x1_i ^ y1_i ^ rnd_q;
+      end
+      OP_AND: begin // Algorithm 7
+        result1_o = (x1_i & y1_i) ^ (x1_i | ~y0_i);
+        result0_o = (x0_i & y1_i) ^ (x0_i | ~y0_i);
+      end
+      OP_IOR: begin // Algorithm 8
+        result1_o = (x1_i & y1_i) ^ (x1_i | y0_i);
+        result0_o = (x0_i | y1_i) ^ (x0_i & y0_i);
+      end
+      OP_NOT: begin
+        // Refresh both shares with the same random word. Their XOR is
+        // ~(x0 ^ x1), implementing Boolean NOT.
+        result0_o = x0_i ^ rnd_q;
+        result1_o = ~x1_i ^ rnd_q;
+      end
+      OP_SLL: begin // Algorithm 12: vacated low bits take the same random bits
+        result0_o = (rot0 & ~sll_fill_mask) | (rnd_q & sll_fill_mask);
+        result1_o = (rot1 & ~sll_fill_mask) | (rnd_q & sll_fill_mask);
+      end
+      OP_SRL: begin // Algorithm 13: vacated high bits take the same random bits
+        result0_o = (rot0 & ~srl_fill_mask) | (rnd_q & srl_fill_mask);
+        result1_o = (rot1 & ~srl_fill_mask) | (rnd_q & srl_fill_mask);
+      end
+      OP_ROR: begin // Algorithm 14
+        result0_o = rot0;
+        result1_o = rot1;
+      end
+      OP_RBG: begin
+        result0_o = rnd_q;
+      end
+      default: begin
+        result0_o = '0;
+        result1_o = '0;
+      end
     endcase
-  end
-
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      state_q   <= IDLE;
-      result0_q <= '0;
-      result1_q <= '0;
-      illegal_q <= 1'b0;
-      op_q      <= '0;
-      scalar_q  <= '0;
-      x0_q      <= '0;
-      x1_q      <= '0;
-      y0_q      <= '0;
-      y1_q      <= '0;
-    end else begin
-      state_q <= state_d;
-
-      if (state_q == IDLE && start_i) begin
-        illegal_q <= 1'b0;
-        op_q      <= op_i;
-        scalar_q  <= scalar_i;
-        x0_q      <= x0_i;
-        x1_q      <= x1_i;
-        y0_q      <= y0_i;
-        y1_q      <= y1_i;
-        case (op_i)
-          OP_UNMASK: begin
-            result0_q <= x0_i ^ x1_i;
-            result1_q <= '0;
-          end
-          OP_AND: begin // Algorithm 7
-            result1_q <= (x1_i & y1_i) ^ (x1_i | ~y0_i);
-            result0_q <= (x0_i & y1_i) ^ (x0_i | ~y0_i);
-          end
-          OP_IOR: begin // Algorithm 8
-            result1_q <= (x1_i & y1_i) ^ (x1_i | y0_i);
-            result0_q <= (x0_i | y1_i) ^ (x0_i & y0_i);
-          end
-          OP_ROR: begin // Algorithm 14
-            result0_q <= ror_word(x0_i, scalar_i[4:0]);
-            result1_q <= ror_word(x1_i, scalar_i[4:0]);
-          end
-          OP_MASK, OP_REMASK, OP_XOR, OP_NOT, OP_SLL, OP_SRL, OP_RBG: begin
-            // Operands and operation are captured above on start_i.
-            result0_q <= '0;
-            result1_q <= '0;
-          end
-          default: begin
-            result0_q <= '0;
-            result1_q <= '0;
-            illegal_q <= 1'b1;
-          end
-        endcase
-      end
-
-      if (state_q == WAIT_RANDOM && rnd_valid_i) begin
-        case (op_q)
-          OP_MASK: begin
-            result0_q <= scalar_q ^ rnd_data_i;
-            result1_q <= rnd_data_i;
-          end
-          OP_REMASK: begin
-            result0_q <= x0_q ^ rnd_data_i;
-            result1_q <= x1_q ^ rnd_data_i;
-          end
-          OP_XOR: begin
-            result0_q <= x0_q ^ y0_q ^ rnd_data_i;
-            result1_q <= x1_q ^ y1_q ^ rnd_data_i;
-          end
-          OP_NOT: begin
-            // Refresh both shares with the same random word. Their XOR is
-            // ~(x0 ^ x1), implementing Boolean NOT.
-            result0_q <= x0_q ^ rnd_data_i;
-            result1_q <= ~x1_q ^ rnd_data_i;
-          end
-          OP_SLL: begin // Algorithm 12: vacated low bits take the same random bits
-            result0_q <= (x0_q << scalar_q[4:0]) | (rnd_data_i & sll_fill_mask);
-            result1_q <= (x1_q << scalar_q[4:0]) | (rnd_data_i & sll_fill_mask);
-          end
-          OP_SRL: begin // Algorithm 13: vacated high bits take the same random bits
-            result0_q <= (x0_q >> scalar_q[4:0]) | (rnd_data_i & srl_fill_mask);
-            result1_q <= (x1_q >> scalar_q[4:0]) | (rnd_data_i & srl_fill_mask);
-          end
-          OP_RBG: begin
-            result0_q <= rnd_data_i;
-            result1_q <= '0;
-          end
-          default: begin
-            result0_q <= '0;
-            result1_q <= '0;
-            illegal_q <= 1'b1;
-          end
-        endcase
-      end
-    end
   end
 
 endmodule
