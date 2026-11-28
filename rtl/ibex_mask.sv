@@ -4,7 +4,8 @@
 // suitable entropy/RBG subsystem before any security claim can be made.
 //
 // Operations (op_i):
-//   mask, unmask, remask, xor, not, and, ior, sll, srl, ror, rbgsamp.
+//   mask, unmask, remask, xor, not, and, ior, sll, srl, ror, rbgsamp,
+//   and the F-class packed GF(2^8) ops fsqr, fmul, faff.
 // AND/IOR follow Algorithms 7 and 8 of the masking-ISE paper (no fresh
 // randomness; the inputs must be independent). Shifts fill the vacated bits
 // with the same random bits in both shares (Algorithms 12/13); rotates act on
@@ -54,6 +55,9 @@ module ibex_mask #(
   localparam logic [3:0] OP_SRL    = 4'b1000;
   localparam logic [3:0] OP_ROR    = 4'b1001;
   localparam logic [3:0] OP_RBG    = 4'b1010;
+  localparam logic [3:0] OP_FSQR   = 4'b1011;
+  localparam logic [3:0] OP_FMUL   = 4'b1100;
+  localparam logic [3:0] OP_FAFF   = 4'b1101;
 
   typedef enum logic [1:0] {
     IDLE,
@@ -70,8 +74,9 @@ module ibex_mask #(
     op_needs_rnd = 1'b0;
     op_defined   = 1'b1;
     case (op_i)
-      OP_MASK, OP_REMASK, OP_XOR, OP_NOT, OP_SLL, OP_SRL, OP_RBG: op_needs_rnd = 1'b1;
-      OP_UNMASK, OP_AND, OP_IOR, OP_ROR:                          op_needs_rnd = 1'b0;
+      OP_MASK, OP_REMASK, OP_XOR, OP_NOT, OP_SLL, OP_SRL, OP_RBG,
+      OP_FSQR, OP_FMUL:                                           op_needs_rnd = 1'b1;
+      OP_UNMASK, OP_AND, OP_IOR, OP_ROR, OP_FAFF:                 op_needs_rnd = 1'b0;
       default:                                                     op_defined   = 1'b0;
     endcase
   end
@@ -112,6 +117,52 @@ module ibex_mask #(
       ror_word = (v >> sh) | (v << inv_sh);
     end
   endfunction
+
+  // ---- F-class: packed (4-lane) GF(2^8) arithmetic, AES polynomial x^8+x^4+x^3+x+1 ----
+  function automatic logic [7:0] gf_mul(input logic [7:0] a, input logic [7:0] b);
+    logic [7:0] p, aa;
+    begin
+      p  = 8'h00;
+      aa = a;
+      for (int i = 0; i < 8; i++) begin
+        if (b[i]) p = p ^ aa;
+        aa = {aa[6:0], 1'b0} ^ (aa[7] ? 8'h1B : 8'h00);
+      end
+      gf_mul = p;
+    end
+  endfunction
+
+  // Algorithm 23: packed GF(2) matrix-vector product, matrix byte i = image of input bit i.
+  function automatic logic [31:0] aff_word(input logic [31:0] x, input logic [63:0] m);
+    logic [31:0] r;
+    logic [7:0]  c;
+    begin
+      r = 32'h0;
+      for (int i = 0; i < 8; i++) begin
+        c = m[8*i +: 8];
+        for (int l = 0; l < 4; l++) begin
+          if (x[8*l + i]) r[8*l +: 8] = r[8*l +: 8] ^ c;
+        end
+      end
+      aff_word = r;
+    end
+  endfunction
+
+  logic [XLEN-1:0] fsqr0, fsqr1, fmul0, fmul1, faff0, faff1;
+  always_comb begin
+    for (int l = 0; l < 4; l++) begin
+      // Algorithm 20: squaring is linear, so each share is squared on its own, then refreshed with t.
+      fsqr0[8*l +: 8] = rnd_q[8*l +: 8] ^ gf_mul(x0_i[8*l +: 8], x0_i[8*l +: 8]);
+      fsqr1[8*l +: 8] = rnd_q[8*l +: 8] ^ gf_mul(x1_i[8*l +: 8], x1_i[8*l +: 8]);
+      // Algorithm 21, with x1*y1 ^ x1*y0 factored as x1*(y0 ^ y1): same result, 3 multipliers per lane.
+      fmul1[8*l +: 8] = rnd_q[8*l +: 8] ^ gf_mul(x1_i[8*l +: 8], y0_i[8*l +: 8] ^ y1_i[8*l +: 8])
+                                         ^ gf_mul(x0_i[8*l +: 8], y1_i[8*l +: 8]);
+      fmul0[8*l +: 8] = rnd_q[8*l +: 8] ^ gf_mul(x0_i[8*l +: 8], y0_i[8*l +: 8]);
+    end
+    // Algorithm 22: the second source pair holds the matrix M = {M1, M0} (not shares); no refresh.
+    faff0 = aff_word(x0_i, {y1_i, y0_i});
+    faff1 = aff_word(x1_i, {y1_i, y0_i});
+  end
 
   // One rotator per share, shared by SLL / SRL / ROR.
   logic [4:0]      sh, rot_amt;
@@ -174,6 +225,18 @@ module ibex_mask #(
       end
       OP_RBG: begin
         result0_o = rnd_q;
+      end
+      OP_FSQR: begin
+        result0_o = fsqr0;
+        result1_o = fsqr1;
+      end
+      OP_FMUL: begin
+        result0_o = fmul0;
+        result1_o = fmul1;
+      end
+      OP_FAFF: begin
+        result0_o = faff0;
+        result1_o = faff1;
       end
       default: begin
         result0_o = '0;

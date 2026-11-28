@@ -315,7 +315,8 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   assign rf_ren_b = instr_valid_i & ~instr_fetch_err_i & ~illegal_insn_o &
                     (rf_ren_b_dec | (mask_en_id &&
                      (mask_op_id inside {4'b0001, 4'b0010, 4'b0011, 4'b0101,
-                                         4'b0100, 4'b0110, 4'b0111, 4'b1000, 4'b1001})));
+                                         4'b0100, 4'b0110, 4'b0111, 4'b1000, 4'b1001,
+                                         4'b1011, 4'b1100, 4'b1101})));
 
   assign rf_ren_a_o = rf_ren_a;
   assign rf_ren_b_o = rf_ren_b;
@@ -694,7 +695,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
               mask_state_d = MASK_START;
             end else begin
               // xor/and/ior need a second source pair
-              mask_state_d = (mask_op_id inside {4'b0011, 4'b0100, 4'b0110}) ?
+              mask_state_d = (mask_op_id inside {4'b0011, 4'b0100, 4'b0110, 4'b1100, 4'b1101}) ?
                              MASK_READ_B : MASK_START;
             end
           end
@@ -778,8 +779,9 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
     if (mask_active) begin
       unique case (mask_op_id)
         4'b0001, 4'b0010, 4'b0011, 4'b0101,
-        4'b0100, 4'b0110, 4'b0111, 4'b1000, 4'b1001: begin
-          if ((mask_op_id inside {4'b0011, 4'b0100, 4'b0110}) &&
+        4'b0100, 4'b0110, 4'b0111, 4'b1000, 4'b1001,
+        4'b1011, 4'b1100, 4'b1101: begin
+          if ((mask_op_id inside {4'b0011, 4'b0100, 4'b0110, 4'b1100, 4'b1101}) &&
               (mask_state_q == MASK_READ_B)) begin
             rf_raddr_a_o = mask_pair_b_base;
             rf_raddr_b_o = mask_pair_b_base + 5'd1;

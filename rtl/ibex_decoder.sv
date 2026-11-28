@@ -598,14 +598,15 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
             endcase
           end
 
-          {7'b1000000, 3'b010}: begin // mask.b.not
-            illegal_insn = (instr[24:20] != 5'b00000) || instr[15] || instr[7] ||
+          {7'b1000000, 3'b010}: begin // mask.b.not (instr[24:20]=00000) / mask.f.sqr (=00010)
+            illegal_insn = ((instr[24:20] != 5'b00000) && (instr[24:20] != 5'b00010)) ||
+                           instr[15] || instr[7] ||
                            (instr[11:8] == 4'd0) ||
                            ((RV32E || (CheriLimit16Regs &&
                              (cheriot_enable_i == IbexMuBiOn))) &&
                             ((instr[11:8] > 4'd7) || (instr[19:16] > 4'd7)));
             mask_en_o  = 1'b1;
-            mask_op_o  = 4'b0101;
+            mask_op_o  = (instr[24:20] == 5'b00010) ? 4'b1011 : 4'b0101;
             rf_ren_a_o = 1'b1;
             rf_ren_b_o = 1'b1;
           end
@@ -652,6 +653,21 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
               3'b001:  mask_op_o = 4'b1000;
               default: mask_op_o = 4'b1001;
             endcase
+            rf_ren_a_o = 1'b1;
+            rf_ren_b_o = 1'b1;
+          end
+
+          {7'b1110000, 3'b000},  // mask.f.mul
+          {7'b1110000, 3'b010}: begin // mask.f.aff
+            illegal_insn = instr[20] || instr[15] || instr[7] ||
+                           (instr[11:8] == 4'd0) ||
+                           ((RV32E || (CheriLimit16Regs &&
+                             (cheriot_enable_i == IbexMuBiOn))) &&
+                            ((instr[11:8] > 4'd7) ||
+                             (instr[19:16] > 4'd7) ||
+                             (instr[24:21] > 4'd7)));
+            mask_en_o  = 1'b1;
+            mask_op_o  = (instr[14:12] == 3'b000) ? 4'b1100 : 4'b1101;
             rf_ren_a_o = 1'b1;
             rf_ren_b_o = 1'b1;
           end

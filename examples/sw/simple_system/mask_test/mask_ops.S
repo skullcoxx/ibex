@@ -52,6 +52,18 @@
   .word 0x0B | ((\rd) << 7) | (0x08 << 20)
 .endm
 
+.macro MASK_FSQR pd, ps           # pair[pd] = pair[ps]^2 per GF(2^8) lane (with refresh)
+  .word 0x0B | ((\pd) << 8) | ((\ps) << 16) | (1 << 21) | (2 << 12) | (0x40 << 25)
+.endm
+
+.macro MASK_FMUL pd, px, py       # pair[pd] = pair[px] * pair[py] per GF(2^8) lane
+  .word 0x0B | ((\pd) << 8) | ((\px) << 16) | ((\py) << 21) | (0 << 12) | (0x70 << 25)
+.endm
+
+.macro MASK_FAFF pd, px, pm       # pair[pd] = M * pair[px], matrix M = {pair[pm].1, pair[pm].0} (plain)
+  .word 0x0B | ((\pd) << 8) | ((\px) << 16) | ((\pm) << 21) | (2 << 12) | (0x70 << 25)
+.endm
+
 .section .text
 .align 2
 
@@ -140,4 +152,53 @@ mask_ror_\SH:
 .global mask_rbg_test              # uint32_t (void): one random word
 mask_rbg_test:
   MASK_RBGSAMP 10
+  ret
+
+.global mask_fsqr_test             # uint32_t (uint32_t x)
+mask_fsqr_test:
+  MASK_MASK   3, 10
+  MASK_FSQR   6, 3
+  MASK_UNMASK 10, 6
+  ret
+
+.global mask_fmul_test             # uint32_t (uint32_t x, uint32_t y)
+mask_fmul_test:
+  MASK_MASK   3, 10
+  MASK_MASK   7, 11
+  MASK_FMUL   6, 3, 7
+  MASK_UNMASK 10, 6
+  ret
+
+.global mask_faff_test             # uint32_t (uint32_t x, uint32_t m0, uint32_t m1)
+mask_faff_test:
+  mv          a4, a1               # pair 7 = (a4,a5) = plain matrix halves
+  mv          a5, a2
+  MASK_MASK   3, 10
+  MASK_FAFF   6, 3, 7
+  MASK_UNMASK 10, 6
+  ret
+
+# Masked AES S-box on 4 bytes in parallel: x^254 by the Rivain-Prouff chain, then the
+# AES affine map and constant. Pairs: p3=(t1,t2) x, p6=(a2,a3), p7=(a4,a5), p8=(a6,a7),
+# p14=(t3,t4), p15=(t5,t6), p5=(a0,a1) holds the affine matrix.
+.global mask_sbox_test             # uint32_t (uint32_t x)
+mask_sbox_test:
+  MASK_MASK   3, 10
+  MASK_FSQR   6, 3                 # z = x^2
+  MASK_FMUL   7, 6, 3              # w = z*x = x^3
+  MASK_FSQR   8, 7
+  MASK_FSQR   8, 8                 # t = w^4 = x^12
+  MASK_FMUL   14, 8, 7             # y = t*w = x^15
+  MASK_FSQR   15, 14
+  MASK_FSQR   15, 15
+  MASK_FSQR   15, 15
+  MASK_FSQR   15, 15               # u = y^16 = x^240
+  MASK_FMUL   14, 15, 8            # v = u*t = x^252
+  MASK_FMUL   15, 14, 6            # r = v*z = x^254
+  li          a0, 0xF87C3E1F       # affine matrix bytes 0..3
+  li          a1, 0x8FC7E3F1       # affine matrix bytes 4..7
+  MASK_FAFF   6, 15, 5
+  li          a4, 0x63636363
+  xor         a2, a2, a4           # constant added to share 0 only
+  MASK_UNMASK 10, 6
   ret

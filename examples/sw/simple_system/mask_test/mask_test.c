@@ -12,6 +12,40 @@ extern uint32_t plain_xor_test(uint32_t x, uint32_t y);
 extern uint32_t mask_and_test(uint32_t x, uint32_t y);
 extern uint32_t mask_ior_test(uint32_t x, uint32_t y);
 extern uint32_t mask_rbg_test(void);
+extern uint32_t mask_fsqr_test(uint32_t x);
+extern uint32_t mask_fmul_test(uint32_t x, uint32_t y);
+extern uint32_t mask_faff_test(uint32_t x, uint32_t m0, uint32_t m1);
+extern uint32_t mask_sbox_test(uint32_t x);
+
+// ---- software references (AES field, polynomial 0x11B) ----
+static uint8_t gf_mul_ref(uint8_t a, uint8_t b) {
+  uint8_t p = 0;
+  for (int i = 0; i < 8; i++) {
+    if (b & 1) p ^= a;
+    uint8_t hi = a & 0x80;
+    a <<= 1;
+    if (hi) a ^= 0x1B;
+    b >>= 1;
+  }
+  return p;
+}
+static uint8_t gf_inv_ref(uint8_t x) {            // x^254 (0 maps to 0)
+  uint8_t r = 1, base = x;
+  for (int e = 254; e; e >>= 1) { if (e & 1) r = gf_mul_ref(r, base); base = gf_mul_ref(base, base); }
+  return r;
+}
+static uint8_t aes_affine_lin(uint8_t b) {        // linear part of the AES affine map
+  uint8_t r = 0;
+  for (int k = 0; k < 5; k++) r ^= (uint8_t)((b << k) | (b >> (8 - k)));
+  return r;
+}
+static uint8_t sbox_ref(uint8_t x) { return aes_affine_lin(gf_inv_ref(x)) ^ 0x63; }
+static uint32_t lanes_map1(uint32_t x, uint8_t (*f)(uint8_t)) {
+  uint32_t r = 0;
+  for (int l = 0; l < 4; l++) r |= (uint32_t)f((x >> (8 * l)) & 0xFF) << (8 * l);
+  return r;
+}
+static uint8_t sq_ref(uint8_t a) { return gf_mul_ref(a, a); }
 
 #define DECL_SHIFT(n) \
   extern uint32_t mask_sll_##n(uint32_t); \
@@ -82,6 +116,41 @@ static void test_value(uint32_t x, uint32_t y) {
   }
 }
 
+static void test_fclass(void) {
+  // Reference sanity: well-known AES S-box values.
+  check(sbox_ref(0x00) == 0x63 && sbox_ref(0x01) == 0x7C && sbox_ref(0x53) == 0xED,
+        "reference s-box self-check", sbox_ref(0x00), sbox_ref(0x53));
+
+  for (unsigned i = 0; i < 48; i++) {
+    uint32_t x = xorshift32(), y = xorshift32(), want = 0, aff = 0;
+    for (int l = 0; l < 4; l++) {
+      want |= (uint32_t)gf_mul_ref((x >> (8 * l)) & 0xFF, (y >> (8 * l)) & 0xFF) << (8 * l);
+      aff  |= (uint32_t)aes_affine_lin((x >> (8 * l)) & 0xFF) << (8 * l);
+    }
+    check(mask_fsqr_test(x) == lanes_map1(x, sq_ref), "fsqr", x, 0);
+    check(mask_fmul_test(x, y) == want, "fmul", x, y);
+    check(mask_faff_test(x, 0xF87C3E1Fu, 0x8FC7E3F1u) == aff, "faff (AES matrix)", x, 0);
+  }
+
+  // Masked AES S-box, all 256 byte values, four different byte-lane patterns.
+  for (unsigned v = 0; v < 256; v++) {
+    uint32_t x = v | (((v * 7 + 3) & 0xFF) << 8) | ((v ^ 0xA5) << 16) | ((255 - v) << 24);
+    check(mask_sbox_test(x) == lanes_map1(x, sbox_ref), "masked sbox", x, mask_sbox_test(x));
+  }
+
+  // Cost of one 4-byte masked S-box call (includes call overhead).
+  {
+    uint32_t t0, t1, acc = 0;
+    t0 = read_mcycle();
+    for (unsigned i = 0; i < 8; i++) acc ^= mask_sbox_test(0x01020304u + i);
+    t1 = read_mcycle();
+    puts("cycles per masked 4-byte S-box call: ");
+    puthex((t1 - t0) / 8);
+    puts("\n");
+    if (acc == 0xFFFFFFFFu) puts(" ");
+  }
+}
+
 int main(void) {
   static const uint32_t corner[] = {0x00000000u, 0xFFFFFFFFu, 0x80000000u,
                                     0x00000001u, 0xAAAAAAAAu, 0x55555555u};
@@ -98,6 +167,8 @@ int main(void) {
     test_value(corner[i], corner[(i + 1) % (sizeof(corner) / sizeof(corner[0]))]);
   for (i = 0; i < 64; i++)
     test_value(xorshift32(), xorshift32());
+
+  test_fclass();
 
   // Cycle counts (include call overhead): masked 2-input xor vs plain xor.
   {
