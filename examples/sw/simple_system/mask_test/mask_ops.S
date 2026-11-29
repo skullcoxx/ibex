@@ -202,3 +202,46 @@ mask_sbox_test:
   xor         a2, a2, a4           # constant added to share 0 only
   MASK_UNMASK 10, 6
   ret
+
+# ---- helpers for the masked AES kernel (shares live in memory as p[0], p[1]) ----
+
+.global masked_sbox_pair           # void (uint32_t *p): masked AES S-box on the 4 bytes held as shares p[0], p[1]
+masked_sbox_pair:
+  mv          t0, a0               # t0 = x5 belongs to no pair used below
+  lw          t1, 0(t0)
+  lw          t2, 4(t0)
+  MASK_FSQR   6, 3                 # z = x^2
+  MASK_FMUL   7, 6, 3              # w = x^3
+  MASK_FSQR   8, 7
+  MASK_FSQR   8, 8                 # t = x^12
+  MASK_FMUL   14, 8, 7             # y = x^15
+  MASK_FSQR   15, 14
+  MASK_FSQR   15, 15
+  MASK_FSQR   15, 15
+  MASK_FSQR   15, 15               # u = x^240
+  MASK_FMUL   14, 15, 8            # v = x^252
+  MASK_FMUL   15, 14, 6            # r = x^254
+  li          a0, 0xF87C3E1F
+  li          a1, 0x8FC7E3F1
+  MASK_FAFF   6, 15, 5             # AES affine matrix (pair 5 = a0,a1 holds the plain matrix)
+  li          a4, 0x63636363
+  xor         a2, a2, a4           # constant into share 0 only
+  sw          a2, 0(t0)
+  sw          a3, 4(t0)
+  ret
+
+.global masked_xtime_pair          # void (uint32_t *p): multiply 4 bytes (shares p[0], p[1]) by x in GF(2^8)
+masked_xtime_pair:
+  lw          t1, 0(a0)
+  lw          t2, 4(a0)
+  li          a4, 0x10080402       # matrix bytes 0..3 of the xtime map
+  li          a5, 0x1B804020       # matrix bytes 4..7
+  MASK_FAFF   6, 3, 7
+  sw          a2, 0(a0)
+  sw          a3, 4(a0)
+  ret
+
+.global masked_unmask2             # uint32_t (uint32_t s0, uint32_t s1): s0 ^ s1 via the ISE
+masked_unmask2:
+  MASK_UNMASK 10, 5                # pair 5 = (a0,a1)
+  ret

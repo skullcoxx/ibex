@@ -2,6 +2,7 @@
 // running on the Ibex simple system with the LFSR random source.
 #include <stdint.h>
 #include "simple_system_common.h"
+#include "mask_aes.h"
 
 extern uint32_t mask_unmask_test(uint32_t x);
 extern uint32_t mask_xor_test(uint32_t x, uint32_t y);
@@ -151,6 +152,86 @@ static void test_fclass(void) {
   }
 }
 
+
+// ---- unmasked AES-128 reference (byte oriented), for cross-checking ----
+static void aes128_ref(const uint8_t key[16], const uint8_t pt[16], uint8_t ct[16]) {
+  uint8_t rk[176], s[16], t[16];
+  for (int i = 0; i < 16; i++) rk[i] = key[i];
+  for (int i = 16; i < 176; i += 4) {
+    uint8_t w[4] = {rk[i - 4], rk[i - 3], rk[i - 2], rk[i - 1]};
+    if ((i & 15) == 0) {
+      uint8_t x = w[0];
+      w[0] = sbox_ref(w[1]) ^ AES_RCON[i / 16 - 1]; w[1] = sbox_ref(w[2]); w[2] = sbox_ref(w[3]); w[3] = sbox_ref(x);
+    }
+    for (int j = 0; j < 4; j++) rk[i + j] = rk[i - 16 + j] ^ w[j];
+  }
+  for (int i = 0; i < 16; i++) s[i] = pt[i] ^ rk[i];
+  for (int r = 1; r <= 10; r++) {
+    for (int i = 0; i < 16; i++) s[i] = sbox_ref(s[i]);
+    for (int c = 0; c < 4; c++) for (int rr = 0; rr < 4; rr++) t[4 * c + rr] = s[4 * ((c + rr) & 3) + rr];
+    if (r < 10) {
+      for (int c = 0; c < 4; c++) {
+        uint8_t a0 = t[4 * c], a1 = t[4 * c + 1], a2 = t[4 * c + 2], a3 = t[4 * c + 3];
+        s[4 * c]     = gf_mul_ref(a0, 2) ^ gf_mul_ref(a1, 3) ^ a2 ^ a3;
+        s[4 * c + 1] = a0 ^ gf_mul_ref(a1, 2) ^ gf_mul_ref(a2, 3) ^ a3;
+        s[4 * c + 2] = a0 ^ a1 ^ gf_mul_ref(a2, 2) ^ gf_mul_ref(a3, 3);
+        s[4 * c + 3] = gf_mul_ref(a0, 3) ^ a1 ^ a2 ^ gf_mul_ref(a3, 2);
+      }
+    } else {
+      for (int i = 0; i < 16; i++) s[i] = t[i];
+    }
+    for (int i = 0; i < 16; i++) s[i] ^= rk[16 * r + i];
+  }
+  for (int i = 0; i < 16; i++) ct[i] = s[i];
+}
+
+static int bytes_equal(const uint8_t *a, const uint8_t *b, int n) {
+  for (int i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+  return 1;
+}
+
+static void test_aes(void) {
+  static const uint8_t k1[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+  static const uint8_t p1[16] = {0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff};
+  static const uint8_t c1[16] = {0x69,0xc4,0xe0,0xd8,0x6a,0x7b,0x04,0x30,0xd8,0xcd,0xb7,0x80,0x70,0xb4,0xc5,0x5a};
+  static const uint8_t k2[16] = {0x2b,0x7e,0x15,0x16,0x28,0xae,0xd2,0xa6,0xab,0xf7,0x15,0x88,0x09,0xcf,0x4f,0x3c};
+  static const uint8_t p2[16] = {0x32,0x43,0xf6,0xa8,0x88,0x5a,0x30,0x8d,0x31,0x31,0x98,0xa2,0xe0,0x37,0x07,0x34};
+  static const uint8_t c2[16] = {0x39,0x25,0x84,0x1d,0x02,0xdc,0x09,0xfb,0xdc,0x11,0x85,0x97,0x19,0x6a,0x0b,0x32};
+  uint8_t out[16], ref[16], key[16], pt[16];
+  static uint32_t rk[11][4][2];
+
+  // reference self-check against the FIPS-197 vectors
+  aes128_ref(k1, p1, ref); check(bytes_equal(ref, c1, 16), "reference AES vs FIPS-197 C.1", ref[0], c1[0]);
+  aes128_ref(k2, p2, ref); check(bytes_equal(ref, c2, 16), "reference AES vs FIPS-197 B", ref[0], c2[0]);
+
+  aes128_masked_key_expand(k1, rk);
+  aes128_masked_encrypt_block(rk, p1, out);
+  check(bytes_equal(out, c1, 16), "masked AES vs FIPS-197 C.1", out[0], c1[0]);
+  aes128_masked_key_expand(k2, rk);
+  aes128_masked_encrypt_block(rk, p2, out);
+  check(bytes_equal(out, c2, 16), "masked AES vs FIPS-197 B", out[0], c2[0]);
+
+  for (unsigned n = 0; n < 12; n++) {
+    for (int i = 0; i < 16; i++) { key[i] = (uint8_t)xorshift32(); pt[i] = (uint8_t)xorshift32(); }
+    aes128_ref(key, pt, ref);
+    aes128_masked_key_expand(key, rk);
+    aes128_masked_encrypt_block(rk, pt, out);
+    check(bytes_equal(out, ref, 16), "masked AES vs reference (random key/plaintext)", out[0], ref[0]);
+  }
+
+  {
+    uint32_t t0, t1, t2;
+    t0 = read_mcycle();
+    aes128_masked_key_expand(k1, rk);
+    t1 = read_mcycle();
+    aes128_masked_encrypt_block(rk, p1, out);
+    t2 = read_mcycle();
+    puts("masked AES-128 key expansion cycles: "); puthex(t1 - t0);
+    puts("\nmasked AES-128 block encryption cycles: "); puthex(t2 - t1);
+    puts("\n");
+  }
+}
+
 int main(void) {
   static const uint32_t corner[] = {0x00000000u, 0xFFFFFFFFu, 0x80000000u,
                                     0x00000001u, 0xAAAAAAAAu, 0x55555555u};
@@ -169,6 +250,7 @@ int main(void) {
     test_value(xorshift32(), xorshift32());
 
   test_fclass();
+  test_aes();
 
   // Cycle counts (include call overhead): masked 2-input xor vs plain xor.
   {
