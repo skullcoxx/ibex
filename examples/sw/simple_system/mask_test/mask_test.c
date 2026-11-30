@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "simple_system_common.h"
 #include "mask_aes.h"
+#include "mask_aes_isa.h"
 
 extern uint32_t mask_unmask_test(uint32_t x);
 extern uint32_t mask_xor_test(uint32_t x, uint32_t y);
@@ -232,6 +233,61 @@ static void test_aes(void) {
   }
 }
 
+
+static void test_aes_isa(void) {
+  static const uint8_t k1[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+  static const uint8_t p1[16] = {0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff};
+  static const uint8_t c1[16] = {0x69,0xc4,0xe0,0xd8,0x6a,0x7b,0x04,0x30,0xd8,0xcd,0xb7,0x80,0x70,0xb4,0xc5,0x5a};
+  static const uint8_t k2[16] = {0x2b,0x7e,0x15,0x16,0x28,0xae,0xd2,0xa6,0xab,0xf7,0x15,0x88,0x09,0xcf,0x4f,0x3c};
+  static const uint8_t p2[16] = {0x32,0x43,0xf6,0xa8,0x88,0x5a,0x30,0x8d,0x31,0x31,0x98,0xa2,0xe0,0x37,0x07,0x34};
+  static const uint8_t c2[16] = {0x39,0x25,0x84,0x1d,0x02,0xdc,0x09,0xfb,0xdc,0x11,0x85,0x97,0x19,0x6a,0x0b,0x32};
+  uint8_t out[16], ref[16], key[16], pt[16];
+  static uint32_t rk[11][4][2];
+
+  isa_tables_init();
+  // table sanity: the byte-wise ISA S-box on shares must equal the reference for every input
+  for (unsigned v = 0; v < 256; v += 17) {
+    uint32_t sh[2] = {v | 0x01020300u, 0x0A0B0C00u};   // arbitrary two-share encoding of 4 bytes
+    uint32_t x = sh[0] ^ sh[1];
+    isa_sbox_pair(sh);
+    check((sh[0] ^ sh[1]) == lanes_map1(x, sbox_ref), "ISA-masked s-box", x, sh[0] ^ sh[1]);
+  }
+
+  aes128_isa_key_expand(k1, rk);
+  aes128_isa_encrypt_block(rk, p1, out);
+  check(bytes_equal(out, c1, 16), "ISA-masked AES vs FIPS-197 C.1", out[0], c1[0]);
+  aes128_isa_key_expand(k2, rk);
+  aes128_isa_encrypt_block(rk, p2, out);
+  check(bytes_equal(out, c2, 16), "ISA-masked AES vs FIPS-197 B", out[0], c2[0]);
+
+  for (unsigned n = 0; n < 4; n++) {
+    for (int i = 0; i < 16; i++) { key[i] = (uint8_t)xorshift32(); pt[i] = (uint8_t)xorshift32(); }
+    aes128_ref(key, pt, ref);
+    aes128_isa_key_expand(key, rk);
+    aes128_isa_encrypt_block(rk, pt, out);
+    check(bytes_equal(out, ref, 16), "ISA-masked AES vs reference (random)", out[0], ref[0]);
+  }
+
+  {
+    uint32_t t0, t1, t2;
+    t0 = read_mcycle();
+    aes128_isa_key_expand(k1, rk);
+    t1 = read_mcycle();
+    aes128_isa_encrypt_block(rk, p1, out);
+    t2 = read_mcycle();
+    {
+      uint32_t sh[2] = {0x01020304u, 0x0A0B0C0Du}, s0, s1;
+      s0 = read_mcycle();
+      for (unsigned i = 0; i < 4; i++) isa_sbox_pair(sh);
+      s1 = read_mcycle();
+      puts("cycles per ISA-masked 4-byte S-box call: "); puthex((s1 - s0) / 4); puts("\n");
+    }
+    puts("ISA-masked AES-128 key expansion cycles: "); puthex(t1 - t0);
+    puts("\nISA-masked AES-128 block encryption cycles: "); puthex(t2 - t1);
+    puts("\n");
+  }
+}
+
 int main(void) {
   static const uint32_t corner[] = {0x00000000u, 0xFFFFFFFFu, 0x80000000u,
                                     0x00000001u, 0xAAAAAAAAu, 0x55555555u};
@@ -251,6 +307,7 @@ int main(void) {
 
   test_fclass();
   test_aes();
+  test_aes_isa();
 
   // Cycle counts (include call overhead): masked 2-input xor vs plain xor.
   {
