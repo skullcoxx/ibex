@@ -62,6 +62,11 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   input  logic                         clk_i,
   input  logic                         rst_ni,
 
+  // External random-word interface for the Boolean masking extension.
+  input  logic [31:0]                  mask_rnd_data_i,
+  input  logic                         mask_rnd_valid_i,
+  output logic                         mask_rnd_req_o,
+
   input  logic [31:0]                  hart_id_i,
   input  logic [31:0]                  boot_addr_i,
   input  ibex_mubi_t                   cheriot_enable_i,
@@ -313,6 +318,15 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   logic        aes_en_ex;
   logic [1:0]  aes_bs_ex;
   logic [1:0]  aes_op_ex;
+
+  // Boolean masking ID/EX handshake and two-share operands/results.
+  logic        mask_start_id;
+  logic [2:0]  mask_op_id;
+  logic [31:0] mask_scalar_id;
+  logic [31:0] mask_x0_id, mask_x1_id, mask_y0_id, mask_y1_id;
+  logic        mask_result_valid_ex;
+  logic        mask_result_ready_id;
+  logic [31:0] mask_result0_ex, mask_result1_ex;
 
   logic [31:0] bt_a_operand;
   logic [31:0] bt_b_operand;
@@ -813,6 +827,19 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     .result_ex_i(result_ex),
     .csr_rdata_i(csr_rdata),
 
+    // Boolean masking execution interface
+    .mask_start_o        (mask_start_id),
+    .mask_op_o           (mask_op_id),
+    .mask_scalar_o       (mask_scalar_id),
+    .mask_x0_o           (mask_x0_id),
+    .mask_x1_o           (mask_x1_id),
+    .mask_y0_o           (mask_y0_id),
+    .mask_y1_o           (mask_y1_id),
+    .mask_result_valid_i (mask_result_valid_ex),
+    .mask_result0_i      (mask_result0_ex),
+    .mask_result1_i      (mask_result1_ex),
+    .mask_result_ready_o (mask_result_ready_id),
+
     .rf_raddr_a_o      (rf_raddr_a),
     .rf_rdata_a_i      (rf_rdata_a),
     .rf_raddr_b_o      (rf_raddr_b),
@@ -895,6 +922,24 @@ module ibex_core import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     .aes_op_i       (aes_op_ex),
     .aes_operand_a_i(multdiv_operand_a_ex),
     .aes_operand_b_i(multdiv_operand_b_ex),
+
+    // Boolean masking datapath and external random source
+    .mask_start_i        (mask_start_id),
+    .mask_op_i           (mask_op_id),
+    .mask_scalar_i       (mask_scalar_id),
+    .mask_x0_i           (mask_x0_id),
+    .mask_x1_i           (mask_x1_id),
+    .mask_y0_i           (mask_y0_id),
+    .mask_y1_i           (mask_y1_id),
+    .mask_rnd_valid_i    (mask_rnd_valid_i),
+    .mask_rnd_data_i     (mask_rnd_data_i),
+    .mask_result_ready_i (mask_result_ready_id),
+    .mask_rnd_req_o      (mask_rnd_req_o),
+    .mask_result_valid_o (mask_result_valid_ex),
+    .mask_result0_o      (mask_result0_ex),
+    .mask_result1_o      (mask_result1_ex),
+    .mask_busy_o         (),
+    .mask_illegal_op_o   (),
 
     // Multipler/Divider signal from ID stage
     .multdiv_operator_i   (multdiv_operator_ex),

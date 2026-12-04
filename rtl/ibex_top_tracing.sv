@@ -59,6 +59,11 @@ module ibex_top_tracing import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   input  logic [31:0]                                                  hart_id_i,
   input  logic [31:0]                                                  boot_addr_i,
 
+  // Masking random interface
+  input  logic [31:0]                                                  mask_rnd_data_i,
+  input  logic                                                         mask_rnd_valid_i,
+  output logic                                                         mask_rnd_req_o,
+
   // Instruction memory interface
   output logic                                                         instr_req_o,
   input  logic                                                         instr_gnt_i,
@@ -267,6 +272,10 @@ module ibex_top_tracing import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     .cheriot_enable_i,
     .hart_id_i,
     .boot_addr_i,
+
+    .mask_rnd_data_i,
+    .mask_rnd_valid_i,
+    .mask_rnd_req_o,
 
     .instr_req_o,
     .instr_gnt_i,
