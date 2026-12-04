@@ -44,6 +44,8 @@ module ibex_top_tracing import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   // Clock and Reset
   input  logic                                                         clk_i,
   input  logic                                                         rst_ni,
+  // External AES randomness source, forwarded to ibex_core.
+  input  logic [43:0]                                                  aes_randomness_i,
 
   // enable all clock gates for testing
   input  logic                                                         test_en_i,
@@ -58,11 +60,6 @@ module ibex_top_tracing import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   input  ibex_mubi_t                                                   cheriot_enable_i,
   input  logic [31:0]                                                  hart_id_i,
   input  logic [31:0]                                                  boot_addr_i,
-
-  // Masking random interface
-  input  logic [31:0]                                                  mask_rnd_data_i,
-  input  logic                                                         mask_rnd_valid_i,
-  output logic                                                         mask_rnd_req_o,
 
   // Instruction memory interface
   output logic                                                         instr_req_o,
@@ -261,6 +258,7 @@ module ibex_top_tracing import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   ) u_ibex_top (
     .clk_i,
     .rst_ni,
+    .aes_randomness_i,
 
     .test_en_i,
     .scan_rst_ni,
@@ -272,10 +270,6 @@ module ibex_top_tracing import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
     .cheriot_enable_i,
     .hart_id_i,
     .boot_addr_i,
-
-    .mask_rnd_data_i,
-    .mask_rnd_valid_i,
-    .mask_rnd_req_o,
 
     .instr_req_o,
     .instr_gnt_i,

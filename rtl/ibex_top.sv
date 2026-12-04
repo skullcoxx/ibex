@@ -65,11 +65,8 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   // Clock and Reset
   input  logic                                                         clk_i,
   input  logic                                                         rst_ni,
-
-  // External random-word interface for the Boolean masking extension.
-  input  logic [31:0]                                                  mask_rnd_data_i,
-  input  logic                                                         mask_rnd_valid_i,
-  output logic                                                         mask_rnd_req_o,
+  // External AES randomness source, forwarded to the execution datapath.
+  input  logic [43:0]                                                  aes_randomness_i,
 
   // enable all clock gates for testing
   input  logic                                                         test_en_i,
@@ -415,10 +412,7 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
   ) u_ibex_core (
     .clk_i(clk),
     .rst_ni,
-
-    .mask_rnd_data_i,
-    .mask_rnd_valid_i,
-    .mask_rnd_req_o,
+    .aes_randomness_i,
 
     .hart_id_i,
     .boot_addr_i,
@@ -1168,10 +1162,6 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
       .clk_i                    (clk),
       .rst_ni                   (rst_ni),
 
-      .mask_rnd_data_i          (mask_rnd_data_i),
-      .mask_rnd_valid_i         (mask_rnd_valid_i),
-      .mask_rnd_req_i           (mask_rnd_req_o),
-
       .hart_id_i                (hart_id_local),
       .boot_addr_i              (boot_addr_local),
       .cheriot_enable_i         (cheriot_enable_local),
@@ -1243,7 +1233,8 @@ module ibex_top import ibex_pkg::*; import ibex_cheriot_pkg::*; #(
       .data_wdata_shadow_o      (data_wdata_shadow_o),
       .data_wdata_intg_shadow_o (data_wdata_intg_shadow_o),
       .instr_req_shadow_o       (instr_req_shadow_o),
-      .instr_addr_shadow_o      (instr_addr_shadow_o)
+      .instr_addr_shadow_o      (instr_addr_shadow_o),
+	  .aes_randomness_i(aes_randomness_i)
     );
 
     prim_buf u_prim_buf_alert_minor (

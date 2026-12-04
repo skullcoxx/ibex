@@ -4,9 +4,9 @@
 
 // Map latch primitives to a specific cell
 module $_DLATCH_P_ (input E, input D, output Q);
-DLH_X1 _TECHMAP_REPLACE_ (
-.G(E),
-.D(D),
-.Q(Q)
-);
+  lanhq1 _TECHMAP_REPLACE_ (
+    .E(E),
+    .D(D),
+    .Q(Q)
+  );
 endmodule

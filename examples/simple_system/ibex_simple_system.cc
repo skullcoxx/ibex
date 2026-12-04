@@ -12,6 +12,31 @@
 #include "verilated_toplevel.h"
 #include "verilator_memutil.h"
 #include "verilator_sim_ctrl.h"
+#include "sim_ctrl_extension.h"
+
+#include <cstdint>
+
+class AesRandomnessDriver : public SimCtrlExtension {
+ public:
+  explicit AesRandomnessDriver(ibex_simple_system *top)
+      : top_(top), state_(0x123456789ABCDEFULL) {}
+
+  void OnClock(unsigned long sim_time) override {
+    (void)sim_time;
+
+    // xorshift64 pseudorandom generator.
+    state_ ^= state_ << 13;
+    state_ ^= state_ >> 7;
+    state_ ^= state_ << 17;
+
+    // The AES randomness input is 44 bits wide.
+    top_->aes_randomness_i = state_ & 0xFFFFFFFFFFFULL;
+  }
+
+ private:
+  ibex_simple_system *top_;
+  uint64_t state_;
+};
 
 SimpleSystem::SimpleSystem(const char *ram_hier_path, int ram_size_words)
     : _ram(ram_hier_path, ram_size_words, 4) {}
@@ -66,6 +91,9 @@ int SimpleSystem::Setup(int argc, char **argv, bool &exit_app) {
 
   simctrl.SetTop(&_top, &_top.IO_CLK, &_top.IO_RST_N,
                  VerilatorSimCtrlFlags::ResetPolarityNegative);
+
+  static AesRandomnessDriver aes_randomness_driver(&_top);
+  simctrl.RegisterExtension(&aes_randomness_driver);
 
   _memutil.RegisterMemoryArea("ram", kRAM_BaseAddr, &_ram);
   simctrl.RegisterExtension(&_memutil);

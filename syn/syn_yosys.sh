@@ -41,6 +41,9 @@ LR_DEP_SOURCES=(
     "../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_buf.sv"
     "../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_clock_mux2.sv"
     "../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop.sv"
+    "../vendor/lowrisc_ip/ip/prim/rtl/prim_dom_and_2share.sv"
+    "../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_flop_en.sv"
+    "../vendor/lowrisc_ip/ip/prim_generic/rtl/prim_xor2.sv"
 )
 
 mkdir -p "$LR_SYNTH_OUT_DIR/generated"
@@ -72,6 +75,11 @@ for file in ../rtl/*.sv; do
 
   # Skip packages
   if echo "$module" | grep -q '_pkg$'; then
+      continue
+  fi
+
+  # Skip duplicate DOM GF16 multiplier implementation
+  if [ "$module" = "ibex_dom_gf16_mul_fixed" ]; then
       continue
   fi
 

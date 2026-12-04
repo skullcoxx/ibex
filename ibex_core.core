@@ -12,13 +12,13 @@ filesets:
       - lowrisc:prim:clock_gating
       - lowrisc:prim:lfsr
       - lowrisc:prim:mubi
+      - lowrisc:prim:prim_dom_and_2share
       - lowrisc:ibex:ibex_pkg
       - lowrisc:ibex:ibex_icache
       - lowrisc:dv:dv_fcov_macros
     files:
       - rtl/ibex_cheriot_ex.sv
       - rtl/ibex_aes32.sv
-      - rtl/ibex_mask.sv
       - rtl/ibex_alu.sv
       - rtl/ibex_branch_predict.sv
       - rtl/ibex_compressed_decoder.sv
@@ -39,6 +39,12 @@ filesets:
       - rtl/ibex_wb_stage.sv
       - rtl/ibex_dummy_instr.sv
       - rtl/ibex_core.sv
+      - rtl/ibex_dom_gf4_mul.sv
+      - rtl/ibex_dom_gf16_mul.sv
+      - rtl/ibex_dom_gf16_inv.sv
+      - rtl/ibex_dom_aes_sbox.sv
+      - rtl/ibex_dom_aes32.sv
+
     file_type: systemVerilogSource
 
   files_lint_verilator:

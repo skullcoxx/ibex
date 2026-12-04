@@ -169,19 +169,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   input  logic [31:0]               result_ex_i,
   input  logic [31:0]               csr_rdata_i,
 
-  // Boolean masking execution interface. The ID stage sequences operands and writes.
-  output logic                      mask_start_o,
-  output logic [2:0]                mask_op_o,
-  output logic [31:0]               mask_scalar_o,
-  output logic [31:0]               mask_x0_o,
-  output logic [31:0]               mask_x1_o,
-  output logic [31:0]               mask_y0_o,
-  output logic [31:0]               mask_y1_o,
-  input  logic                      mask_result_valid_i,
-  input  logic [31:0]               mask_result0_i,
-  input  logic [31:0]               mask_result1_i,
-  output logic                      mask_result_ready_o,
-
   // Register file read
   output logic [4:0]                rf_raddr_a_o,
   input  logic [31:0]               rf_rdata_a_i,
@@ -278,6 +265,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   logic        stall_ld_hz;
   logic        stall_mem;
   logic        stall_multdiv;
+  logic        stall_aes;
   logic        stall_branch;
   logic        stall_jump;
   logic        stall_id;
@@ -308,9 +296,7 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
 
   // Read enables should only be asserted for valid and legal instructions
   assign rf_ren_a = instr_valid_i & ~instr_fetch_err_i & ~illegal_insn_o & rf_ren_a_dec;
-  assign rf_ren_b = instr_valid_i & ~instr_fetch_err_i & ~illegal_insn_o &
-                    (rf_ren_b_dec | (mask_en_id &&
-                     (mask_op_id inside {3'b001, 3'b010, 3'b011, 3'b101})));
+  assign rf_ren_b = instr_valid_i & ~instr_fetch_err_i & ~illegal_insn_o & rf_ren_b_dec;
 
   assign rf_ren_a_o = rf_ren_a;
   assign rf_ren_b_o = rf_ren_b;
@@ -338,34 +324,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   logic        aes_en_id;
   logic [1:0]  aes_bs_id;
   logic [1:0]  aes_op_id;
-
-  // Boolean masking decode controls and decoder-side register addresses.
-  logic        mask_en_id;
-  logic [2:0]  mask_op_id;
-  logic [4:0]  rf_raddr_a_dec;
-  logic [4:0]  rf_raddr_b_dec;
-  logic [4:0]  rf_waddr_dec;
-  logic [4:0]  mask_pair_base;
-  logic [4:0]  mask_pair_b_base;
-  logic [4:0]  mask_dest_base;
-
-  typedef enum logic [2:0] {
-    MASK_IDLE,
-    MASK_READ_B,
-    MASK_START,
-    MASK_WAIT,
-    MASK_WRITE0,
-    MASK_WRITE1,
-    MASK_WRITE_SCALAR
-  } mask_state_e;
-  mask_state_e mask_state_q, mask_state_d;
-  logic [31:0] mask_scalar_q, mask_x0_q, mask_x1_q;
-  logic [31:0] mask_y0_q, mask_y1_q;
-  logic        mask_stall;
-  logic        mask_active;
-  logic        mask_rf_we;
-  logic [4:0]  mask_rf_waddr;
-  logic [31:0] mask_rf_wdata;
 
   // Multiplier Control
   logic        mult_en_id, mult_en_dec; // use integer multiplier
@@ -512,21 +470,15 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   ///////////////////////
 
   // Suppress register write if there is an illegal CSR access or instruction is not executing
-  assign mask_active = mask_en_id || (mask_state_q != MASK_IDLE);
-  assign rf_we_id_o = mask_active ? (mask_rf_we & instr_executing & ~illegal_csr_insn_i) :
-                                    (rf_we_raw & instr_executing & ~illegal_csr_insn_i);
+  assign rf_we_id_o = rf_we_raw & instr_executing & ~illegal_csr_insn_i;
 
   // Register file write data mux
   always_comb begin : rf_wdata_id_mux
-    if (mask_active && mask_rf_we) begin
-      rf_wdata_id_o = mask_rf_wdata;
-    end else begin
-      unique case (rf_wdata_sel)
-        RF_WD_EX:  rf_wdata_id_o = result_ex_i;
-        RF_WD_CSR: rf_wdata_id_o = csr_rdata_i;
-        default:   rf_wdata_id_o = result_ex_i;
-      endcase
-    end
+    unique case (rf_wdata_sel)
+      RF_WD_EX:  rf_wdata_id_o = result_ex_i;
+      RF_WD_CSR: rf_wdata_id_o = csr_rdata_i;
+      default:   rf_wdata_id_o = result_ex_i;
+    endcase
   end
 
   /////////////
@@ -577,9 +529,9 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
     .rf_we_o       (rf_we_dec),
     .rf_we_or_load_o(rf_we_or_load),
 
-    .rf_raddr_a_o(rf_raddr_a_dec),
-    .rf_raddr_b_o(rf_raddr_b_dec),
-    .rf_waddr_o  (rf_waddr_dec),
+    .rf_raddr_a_o(rf_raddr_a_o),
+    .rf_raddr_b_o(rf_raddr_b_o),
+    .rf_waddr_o  (rf_waddr_id_o),
     .rf_ren_a_o  (rf_ren_a_dec),
     .rf_ren_b_o  (rf_ren_b_dec),
 
@@ -592,10 +544,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
     .aes_en_o(aes_en_id),
     .aes_bs_o(aes_bs_id),
     .aes_op_o(aes_op_id),
-
-    // Boolean masking extension
-    .mask_en_o(mask_en_id),
-    .mask_op_o(mask_op_id),
 
     // MULT & DIV
     .mult_en_o            (mult_en_dec),
@@ -659,134 +607,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   assign csr_pipe_flush = csr_access_o & ~illegal_csr_insn_i &
                         (csr_op_o inside {CSR_OP_WRITE, CSR_OP_SET, CSR_OP_CLEAR}) &
                         !no_flush_csr_addr;
-
-  // Paired-share instructions encode a four-bit pair index in the
-  // register fields. Convert it to the physical even/odd register addresses.
-  // For XOR, both ports initially read the first source pair; the ID masking
-  // sequencer will select the second source pair in its following read phase.
-  assign mask_pair_base   = {instr_rdata_i[19:16], 1'b0};
-  assign mask_pair_b_base = {instr_rdata_i[24:21], 1'b0};
-  assign mask_dest_base   = {instr_rdata_i[11:8], 1'b0};
-
-  // Masking FSM. Register-file reads are asynchronous; capture the selected
-  // pair on each read phase before changing the addresses.
-  always_comb begin : mask_fsm_comb
-    mask_state_d       = mask_state_q;
-    mask_start_o       = 1'b0;
-    mask_result_ready_o= 1'b0;
-    mask_stall         = 1'b0;
-    mask_rf_we         = 1'b0;
-    mask_rf_waddr      = rf_waddr_dec;
-    mask_rf_wdata      = result_ex_i;
-
-    if (mask_en_id || (mask_state_q != MASK_IDLE)) begin
-      // Keep the instruction in ID until its final architectural write.
-      mask_stall = !((mask_state_q inside {MASK_WRITE1, MASK_WRITE_SCALAR}) &&
-                     instr_executing);
-      unique case (mask_state_q)
-        MASK_IDLE: begin
-          if (instr_executing) begin
-            if (mask_op_id == 3'b000) begin // mask: scalar source
-              mask_state_d = MASK_START;
-            end else begin
-              mask_state_d = (mask_op_id == 3'b011) ? MASK_READ_B : MASK_START;
-            end
-          end
-        end
-        MASK_READ_B: begin
-          if (instr_executing) mask_state_d = MASK_START;
-        end
-        MASK_START: begin
-          mask_start_o = instr_executing;
-          if (instr_executing) mask_state_d = MASK_WAIT;
-        end
-        MASK_WAIT: begin
-          if (mask_result_valid_i && instr_executing) begin
-            mask_state_d = (mask_op_id == 3'b001) ? MASK_WRITE_SCALAR : MASK_WRITE0;
-          end
-        end
-        MASK_WRITE0: begin
-          mask_rf_we    = 1'b1;
-          mask_rf_waddr = mask_dest_base;
-          mask_rf_wdata = mask_result0_i;
-          if (instr_executing) mask_state_d = MASK_WRITE1;
-        end
-        MASK_WRITE1: begin
-          mask_rf_we    = 1'b1;
-          mask_rf_waddr = mask_dest_base + 5'd1;
-          mask_rf_wdata = mask_result1_i;
-          mask_result_ready_o = instr_executing;
-          if (instr_executing) mask_state_d = MASK_IDLE;
-        end
-        MASK_WRITE_SCALAR: begin
-          mask_rf_we    = 1'b1;
-          mask_rf_waddr = rf_waddr_dec;
-          mask_rf_wdata = mask_result0_i;
-          mask_result_ready_o = instr_executing;
-          if (instr_executing) mask_state_d = MASK_IDLE;
-        end
-        default: mask_state_d = MASK_IDLE;
-      endcase
-    end
-  end
-
-  always_ff @(posedge clk_i or negedge rst_ni) begin : mask_fsm_regs
-    if (!rst_ni) begin
-      mask_state_q <= MASK_IDLE;
-      mask_scalar_q <= '0;
-      mask_x0_q <= '0;
-      mask_x1_q <= '0;
-      mask_y0_q <= '0;
-      mask_y1_q <= '0;
-    end else begin
-      if (instr_executing) begin
-        mask_state_q <= mask_state_d;
-        if (mask_state_q == MASK_IDLE && mask_en_id) begin
-          if (mask_op_id == 3'b000) begin
-            mask_scalar_q <= rf_rdata_a_fwd;
-          end else begin
-            mask_x0_q <= rf_rdata_a_fwd;
-            mask_x1_q <= rf_rdata_b_fwd;
-          end
-        end
-        if (mask_state_q == MASK_READ_B) begin
-          mask_y0_q <= rf_rdata_a_fwd;
-          mask_y1_q <= rf_rdata_b_fwd;
-        end
-      end
-    end
-  end
-
-  assign mask_op_o     = mask_op_id;
-  assign mask_scalar_o = mask_scalar_q;
-  assign mask_x0_o     = mask_x0_q;
-  assign mask_x1_o     = mask_x1_q;
-  assign mask_y0_o     = mask_y0_q;
-  assign mask_y1_o     = mask_y1_q;
-
-  always_comb begin : mask_rf_read_addr_mux
-    rf_raddr_a_o = rf_raddr_a_dec;
-    rf_raddr_b_o = rf_raddr_b_dec;
-    if (mask_active) begin
-      unique case (mask_op_id)
-        3'b001, 3'b010, 3'b011, 3'b101: begin
-          if ((mask_op_id == 3'b011) && (mask_state_q == MASK_READ_B)) begin
-            rf_raddr_a_o = mask_pair_b_base;
-            rf_raddr_b_o = mask_pair_b_base + 5'd1;
-          end else begin
-            rf_raddr_a_o = mask_pair_base;
-            rf_raddr_b_o = mask_pair_base + 5'd1;
-          end
-        end
-        default: ; // MASK reads scalar rs1 using the decoder address.
-      endcase
-    end
-  end
-
-  always_comb begin : mask_rf_write_addr_mux
-    rf_waddr_id_o = rf_waddr_dec;
-    if (mask_active && mask_rf_we) rf_waddr_id_o = mask_rf_waddr;
-  end
 
   ////////////////
   // Controller //
@@ -991,9 +811,8 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   end
 
   // Track whether the current instruction in ID/EX has done a branch or jump set.
-  assign branch_jump_set_done_d = (branch_set_raw | jump_set_raw | branch_jump_set_done_q) &
-    ~instr_valid_clear_o;
-
+  assign branch_jump_set_done_d = (branch_set | jump_set | branch_jump_set_done_q) &
+                                ~instr_valid_clear_o;
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       branch_jump_set_done_q <= 1'b0;
@@ -1075,12 +894,8 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   always_comb begin
     id_fsm_d                = id_fsm_q;
     rf_we_raw               = rf_we_dec;
-    stall_multdiv           = 1'b0;
-    stall_jump              = 1'b0;
-    stall_branch            = 1'b0;
     branch_set_raw_d        = 1'b0;
     branch_not_set          = 1'b0;
-    jump_set_raw            = 1'b0;
     perf_branch_o           = 1'b0;
 
     if (instr_executing_spec) begin
@@ -1104,6 +919,13 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
                 end
               end
             end
+            aes_en_id: begin
+			  // DOM AES is a multi-cycle operation.
+			  if (~ex_valid_i) begin
+				id_fsm_d  = MULTI_CYCLE;
+				rf_we_raw = 1'b0;
+			  end
+			end
             multdiv_en_dec: begin
               // MUL or DIV operation
               if (~ex_valid_i) begin
@@ -1111,7 +933,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
                 // only enter MULTI_CYCLE state if a result isn't immediately available
                 id_fsm_d      = MULTI_CYCLE;
                 rf_we_raw     = 1'b0;
-                stall_multdiv = 1'b1;
               end
             end
             branch_in_dec: begin
@@ -1121,7 +942,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
               // SEC_CM: CORE.DATA_REG_SW.SCA
               id_fsm_d         = (data_ind_timing_i || (!BranchTargetALU && branch_decision_i)) ?
                                      MULTI_CYCLE : FIRST_CYCLE;
-              stall_branch     = (~BranchTargetALU & branch_decision_i) | data_ind_timing_i;
               branch_set_raw_d = (branch_decision_i | data_ind_timing_i);
 
               if (BranchPredictor) begin
@@ -1134,8 +954,6 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
               // uncond branch operation
               // BTALU means jumps only need one cycle
               id_fsm_d      = BranchTargetALU ? FIRST_CYCLE : MULTI_CYCLE;
-              stall_jump    = ~BranchTargetALU;
-              jump_set_raw  = jump_set_dec;
             end
             default: begin
               id_fsm_d      = FIRST_CYCLE;
@@ -1144,16 +962,13 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
         end
 
         MULTI_CYCLE: begin
-          if(multdiv_en_dec) begin
-            rf_we_raw       = rf_we_dec & ex_valid_i;
+          if (aes_en_id | multdiv_en_dec) begin
+            rf_we_raw = rf_we_dec & ex_valid_i;
           end
 
           if (multicycle_done & ready_wb_i) begin
             id_fsm_d        = FIRST_CYCLE;
           end else begin
-            stall_multdiv   = multdiv_en_dec;
-            stall_branch    = branch_in_dec;
-            stall_jump      = jump_in_dec;
           end
         end
 
@@ -1167,18 +982,62 @@ module ibex_id_stage import ibex_cheriot_pkg::*; #(
   // Note for the two-stage configuration ready_wb_i is always set
   assign multdiv_ready_id_o = ready_wb_i;
 
+  // Generate the jump request independently of instr_executing_spec.
+  // The controller consumes jump_set while generating controller_run; gating
+  // jump_set_raw with instr_executing_spec would therefore create a
+  // combinational feedback path through the controller.
+  assign jump_set_raw = instr_valid_i & ~instr_fetch_err_i & jump_in_dec &
+                        (id_fsm_q == FIRST_CYCLE) & jump_set_dec;
+
+  // Calculate branch and jump stalls independently of instr_executing_spec.
+  // This prevents the controller stall path from feeding back into the
+  // speculative-execution signal.
+  assign stall_jump = instr_valid_i & ~instr_fetch_err_i & jump_in_dec &
+                    ((id_fsm_q == FIRST_CYCLE) ?
+                       (~BranchTargetALU & ~branch_jump_set_done_q) :
+                     (id_fsm_q == MULTI_CYCLE) ?
+                       ~(multicycle_done & ready_wb_i) :
+                       1'b0);
+
+  assign stall_branch = instr_valid_i & ~instr_fetch_err_i & branch_in_dec &
+                      ((id_fsm_q == FIRST_CYCLE) ?
+                         ((~BranchTargetALU & branch_decision_i) | data_ind_timing_i) :
+                       (id_fsm_q == MULTI_CYCLE) ?
+                         ~(multicycle_done & ready_wb_i) :
+                         1'b0);
+
+  // Calculate the MUL/DIV stall independently of instr_executing_spec.
+  // instr_executing_spec depends on controller_run, while controller_run
+  // depends on stall_id. Keeping this stall independent avoids a
+  // combinational feedback path through the controller.
+  assign stall_multdiv = instr_valid_i & ~instr_fetch_err_i & multdiv_en_dec &
+                         ((id_fsm_q == FIRST_CYCLE) ?
+                            ~ex_valid_i :
+                          (id_fsm_q == MULTI_CYCLE) ?
+                            ~(multicycle_done & ready_wb_i) :
+                            1'b0);
+
   `ASSERT(StallIDIfMulticycle, (id_fsm_q == FIRST_CYCLE) & (id_fsm_d == MULTI_CYCLE) |-> stall_id)
 
+  // DOM AES stall is calculated independently of instr_executing_spec
+  // to avoid a combinational feedback path through the controller.
+  assign stall_aes = instr_valid_i & ~instr_fetch_err_i & aes_en_id &
+                     ((id_fsm_q == FIRST_CYCLE) ?
+                        ~ex_valid_i :
+                      (id_fsm_q == MULTI_CYCLE) ?
+                        ~(multicycle_done & ready_wb_i) :
+                        1'b0);
 
   // Stall ID/EX stage for reason that relates to instruction in ID/EX, update assertion below if
   // modifying this.
-  assign stall_id = stall_ld_hz | stall_mem | stall_multdiv | stall_jump | stall_branch | mask_stall;
+  assign stall_id = stall_ld_hz | stall_mem | stall_multdiv |
+                    stall_aes | stall_jump | stall_branch;
 
   // Generally illegal instructions have no reason to stall, however they must still stall waiting
   // for outstanding memory requests so exceptions related to them take priority over the illegal
   // instruction exception.
   `ASSERT(IllegalInsnStallMustBeMemStall, illegal_insn_o & stall_id |-> stall_mem &
-    ~(stall_ld_hz | stall_multdiv | stall_jump | stall_branch))
+    ~(stall_ld_hz | stall_multdiv | stall_aes | stall_jump | stall_branch))
 
   assign instr_done = ~stall_id & ~flush_id & instr_executing;
 

@@ -43,13 +43,10 @@
  */
 
 module ibex_simple_system (
-  input IO_CLK,
-  input IO_RST_N,
-
-  // Masking random interface
-  input  logic [31:0] mask_rnd_data_i,
-  input  logic        mask_rnd_valid_i,
-  output logic        mask_rnd_req_o
+  input  logic        IO_CLK,
+  input  logic        IO_RST_N,
+  // External AES randomness source; must provide fresh bits per accepted operation.
+  input  logic [43:0] aes_randomness_i
 );
 
   parameter bit                 SecureIbex               = 1'b0;
@@ -239,6 +236,7 @@ module ibex_simple_system (
     ) u_top (
       .clk_i                     (clk_sys),
       .rst_ni                    (rst_sys_n),
+      .aes_randomness_i          (aes_randomness_i),
 
       .test_en_i                 (1'b0),
       .scan_rst_ni               (1'b1),
@@ -250,11 +248,6 @@ module ibex_simple_system (
       .hart_id_i                 (32'b0),
       // First instruction executed is at 0x0 + 0x80
       .boot_addr_i               (32'h00100000),
-
-      // Masking random interface
-      .mask_rnd_data_i           (mask_rnd_data_i),
-      .mask_rnd_valid_i          (mask_rnd_valid_i),
-      .mask_rnd_req_o            (mask_rnd_req_o),
 
       .trvk_heap_base_addr_i     (32'h00000000),
 

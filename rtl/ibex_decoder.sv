@@ -112,11 +112,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
   // AES
   output logic                 aes_en_o,
   output logic [1:0]           aes_bs_o,
-  output logic [1:0]           aes_op_o,
-
-  // Boolean masking extension (execution and paired writeback handled later)
-  output logic                 mask_en_o,
-  output logic [2:0]           mask_op_o
+  output logic [1:0]           aes_op_o
 );
 
   import ibex_pkg::*;
@@ -211,10 +207,7 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
     assign illegal_reg_16 = (RV32E || (cheriot_enable_i == IbexMuBiOn)) &&
                             ((raddr_a[4]   && rf_ren_a_o) ||
                              (raddr_b[4]   && rf_ren_b_o) ||
-                             (instr_rd[4]  && rf_we_or_load) ||
-                             // unmask writes through the masking FSM, not rf_we.
-                             ((opcode == OPCODE_MASK) && (instr[14:12] == 3'b001) &&
-                              instr_rd[4]));
+                             (instr_rd[4]  && rf_we_or_load));
   end else begin : gen_16reg_check_inactive
     assign illegal_reg_16 = 1'b0;
   end
@@ -249,8 +242,6 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
     aes_en_o                = 1'b0;
     aes_bs_o                = 2'b00;
     aes_op_o                = 2'b00;
-    mask_en_o               = 1'b0;
-    mask_op_o               = 3'b000;
 
     rf_wdata_sel_o          = RF_WD_EX;
     rf_we                   = 1'b0;
@@ -545,78 +536,6 @@ module ibex_decoder import ibex_cheriot_pkg::*; #(
             end
           end
 
-          default: illegal_insn = 1'b1;
-        endcase
-      end
-
-      OPCODE_MASK: begin
-        // Boolean masking prototype. Pair operands are encoded by their
-        // four-bit pair index; physical register addresses are 2*index.
-        // Pair index zero is reserved because x0 cannot be a destination.
-        unique case ({instr[31:25], instr[14:12]})
-          {7'b0000000, 3'b000}: begin
-            unique case (instr[24:20])
-              5'b00010: begin // mask.b.mask: scalar rs1 -> pair rd
-                illegal_insn = instr[7] || (instr[11:8] == 4'd0) ||
-                               ((RV32E || (CheriLimit16Regs &&
-                                 (cheriot_enable_i == IbexMuBiOn))) &&
-                                (instr[11:8] > 4'd7));
-                mask_en_o  = 1'b1;
-                mask_op_o  = 3'b000;
-                rf_ren_a_o = 1'b1;
-              end
-              5'b00011: begin
-                if (instr[15] == 1'b0) begin // mask.b.unmask: pair rs1 -> scalar rd
-                  illegal_insn = ((RV32E || (CheriLimit16Regs &&
-                                   (cheriot_enable_i == IbexMuBiOn))) &&
-                                  (instr[19:16] > 4'd7));
-                  mask_en_o  = 1'b1;
-                  mask_op_o  = 3'b001;
-                  rf_ren_a_o = 1'b1;
-                  rf_ren_b_o = 1'b1;
-                end else begin // mask.b.remask: pair rs1 -> pair rd
-                  illegal_insn = instr[7] || (instr[11:8] == 4'd0) ||
-                                 ((RV32E || (CheriLimit16Regs &&
-                                   (cheriot_enable_i == IbexMuBiOn))) &&
-                                  ((instr[11:8] > 4'd7) ||
-                                   (instr[19:16] > 4'd7)));
-                  mask_en_o  = 1'b1;
-                  mask_op_o  = 3'b010;
-                  rf_ren_a_o = 1'b1;
-                  rf_ren_b_o = 1'b1;
-                end
-              end
-              default: illegal_insn = 1'b1;
-            endcase
-          end
-
-          {7'b1000000, 3'b010}: begin // mask.b.not
-            illegal_insn = (instr[24:20] != 5'b00000) || instr[15] || instr[7] ||
-                           (instr[11:8] == 4'd0) ||
-                           ((RV32E || (CheriLimit16Regs &&
-                             (cheriot_enable_i == IbexMuBiOn))) &&
-                            ((instr[11:8] > 4'd7) || (instr[19:16] > 4'd7)));
-            mask_en_o  = 1'b1;
-            mask_op_o  = 3'b101;
-            rf_ren_a_o = 1'b1;
-            rf_ren_b_o = 1'b1;
-          end
-
-          {7'b1000000, 3'b100}: begin // mask.b.xor
-            illegal_insn = instr[20] || instr[15] || instr[7] ||
-                           (instr[11:8] == 4'd0) ||
-                           ((RV32E || (CheriLimit16Regs &&
-                             (cheriot_enable_i == IbexMuBiOn))) &&
-                            ((instr[11:8] > 4'd7) ||
-                             (instr[19:16] > 4'd7) ||
-                             (instr[24:21] > 4'd7)));
-            mask_en_o  = 1'b1;
-            mask_op_o  = 3'b011;
-            rf_ren_a_o = 1'b1;
-            rf_ren_b_o = 1'b1;
-          end
-
-          // AND and IOR are deliberately not decoded by this prototype yet.
           default: illegal_insn = 1'b1;
         endcase
       end

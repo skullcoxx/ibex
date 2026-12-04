@@ -1,6 +1,20 @@
 #include <stdint.h>
 #include "simple_system_common.h"
 
+static inline uint32_t read_cycle(void)
+{
+    uint32_t value;
+    asm volatile ("rdcycle %0" : "=r"(value) :: "memory");
+    return value;
+}
+
+static inline uint32_t read_instret(void)
+{
+    uint32_t value;
+    asm volatile ("rdinstret %0" : "=r"(value) :: "memory");
+    return value;
+}
+
 extern uint32_t aes32_accum_test(uint32_t, uint32_t);
 extern uint32_t aes32esi_accum_test(uint32_t, uint32_t);
 
@@ -147,9 +161,26 @@ int main(void)
     state[2] = 0xB0A09080;
     state[3] = 0xF0E0D0C0;
 
-    uint32_t round_keys[44];
+	uint32_t round_keys[44];
 
-    aes128_key_expansion(round_keys);
+	uint32_t key_start_cycle, key_end_cycle;
+	uint32_t key_start_instret, key_end_instret;
+
+	/* Enable and reset performance counters. */
+	pcount_enable(1);
+	pcount_reset();
+
+	/* Measure key expansion. */
+	key_start_cycle = read_cycle();
+	key_start_instret = read_instret();
+
+	aes128_key_expansion(round_keys);
+
+	key_end_instret = read_instret();
+	key_end_cycle = read_cycle();
+
+	uint32_t key_cycles = key_end_cycle - key_start_cycle;
+	uint32_t key_instructions = key_end_instret - key_start_instret;
 
     static const uint32_t expected_round1_key[4] = {
         0xFD74AAD6,
@@ -236,7 +267,22 @@ int main(void)
 
     puts("\nFull AES-128 KAT\n");
 
-    aes128_encrypt(kat_state, round_keys);
+    uint32_t enc_start_cycle, enc_end_cycle;
+	uint32_t enc_start_instret, enc_end_instret;
+
+	/* Measure complete AES-128 encryption. */
+	pcount_reset();
+
+	enc_start_cycle = read_cycle();
+	enc_start_instret = read_instret();
+
+	aes128_encrypt(kat_state, round_keys);
+
+	enc_end_instret = read_instret();
+	enc_end_cycle = read_cycle();
+
+	uint32_t enc_cycles = enc_end_cycle - enc_start_cycle;
+	uint32_t enc_instructions = enc_end_instret - enc_start_instret;
 
     unsigned kat_passed = 0;
 
@@ -254,10 +300,27 @@ int main(void)
     puthex(kat_passed);
     puts(" / 4\n");
 
-    if (kat_passed == 4)
-        puts("AES-128 KAT PASS\n");
-    else
-        puts("AES-128 KAT FAIL\n");
+	if (kat_passed == 4) {
+		puts("AES-128 KAT PASS\n");
+	} else {
+		puts("AES-128 KAT FAIL\n");
+	}
+
+	puts("\n========== AES PERFORMANCE ==========\n");
+
+	puts("Key expansion cycles: ");
+	puthex(key_cycles);
+
+	puts("\nKey expansion instructions: ");
+	puthex(key_instructions);
+
+	puts("\nEncryption cycles: ");
+	puthex(enc_cycles);
+
+	puts("\nEncryption instructions: ");
+	puthex(enc_instructions);
+
+	puts("\n=====================================\n");
 
     sim_halt();
     return 0;
