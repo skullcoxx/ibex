@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include "simple_system_common.h"
+#include "sw_aes128.h"
+#include "ttable_aes128.h"
 
 #define AES32ESI(rd, rs1, rs2, bs) \
   asm volatile(".insn r 0x33, 0x0, %c3, %0, %1, %2" \
@@ -169,6 +171,74 @@ static int check_block(const char *label, const uint32_t got[4], const uint32_t 
   return ok ? 0 : 1;
 }
 
+
+static void run_sw_aes128_baseline(void) {
+  static const uint8_t key[16] = {
+    0x2b,0x7e,0x15,0x16,0x28,0xae,0xd2,0xa6,0xab,0xf7,0x15,0x88,0x09,0xcf,0x4f,0x3c
+  };
+  static const uint8_t pt[16] = {
+    0x32,0x43,0xf6,0xa8,0x88,0x5a,0x30,0x8d,0x31,0x31,0x98,0xa2,0xe0,0x37,0x07,0x34
+  };
+  static const uint8_t exp_ct[16] = {
+    0x39,0x25,0x84,0x1d,0x02,0xdc,0x09,0xfb,0xdc,0x11,0x85,0x97,0x19,0x6a,0x0b,0x32
+  };
+
+  uint8_t rk[176], ct[16], rec[16];
+  uint32_t t0, t1, key_cyc, enc_cyc, dec_cyc;
+
+  t0 = read_mcycle();
+  sw_aes128_key_expansion(key, rk);
+  t1 = read_mcycle();
+  key_cyc = t1 - t0;
+
+  t0 = read_mcycle();
+  sw_aes128_encrypt_block(pt, ct, rk);
+  t1 = read_mcycle();
+  enc_cyc = t1 - t0;
+
+  t0 = read_mcycle();
+  sw_aes128_decrypt_block(ct, rec, rk);
+  t1 = read_mcycle();
+  dec_cyc = t1 - t0;
+
+  int ok = 1;
+  for (int i = 0; i < 16; i++) {
+    if (ct[i] != exp_ct[i] || rec[i] != pt[i]) ok = 0;
+  }
+
+  puts(ok ? "[SW AES-128] FIPS-197 PASS\n" : "[SW AES-128] FIPS-197 FAIL\n");
+  puts("  SW KeyExp cycles: 0x"); puthex(key_cyc); puts("\n");
+  puts("  SW Enc    cycles: 0x"); puthex(enc_cyc); puts("\n");
+  puts("  SW Dec    cycles: 0x"); puthex(dec_cyc); puts("\n");
+}
+
+static void run_ttable_aes128_baseline(void) {
+  static const uint8_t key[16] = {0x2b,0x7e,0x15,0x16,0x28,0xae,0xd2,0xa6,0xab,0xf7,0x15,0x88,0x09,0xcf,0x4f,0x3c};
+  static const uint8_t pt[16]  = {0x32,0x43,0xf6,0xa8,0x88,0x5a,0x30,0x8d,0x31,0x31,0x98,0xa2,0xe0,0x37,0x07,0x34};
+  static const uint8_t exp[16] = {0x39,0x25,0x84,0x1d,0x02,0xdc,0x09,0xfb,0xdc,0x11,0x85,0x97,0x19,0x6a,0x0b,0x32};
+  uint32_t rke[44], rkd[44], t0, ek, dk, ec, dc;
+  uint8_t ct[16], rec[16];
+
+  t0 = read_mcycle(); tt_ekey(key, rke); ek = read_mcycle() - t0;
+  t0 = read_mcycle(); tt_dkey(key, rkd); dk = read_mcycle() - t0;
+  t0 = read_mcycle(); tt_enc(pt, ct, rke); ec = read_mcycle() - t0;
+  t0 = read_mcycle(); tt_dec(ct, rec, rkd); dc = read_mcycle() - t0;
+
+  int ok = 1;
+  for (int i = 0; i < 16; i++) {
+    if (ct[i] != exp[i] || rec[i] != pt[i]) ok = 0;
+  }
+
+  puts(ok ? "[TTABLE AES-128] FIPS-197 PASS\n" : "[TTABLE AES-128] FIPS-197 FAIL\n");
+  puts("  TT EncKey cycles: 0x"); puthex(ek); puts("\n");
+  puts("  TT DecKey cycles: 0x"); puthex(dk); puts("\n");
+  puts("  TT Enc    cycles: 0x"); puthex(ec); puts("\n");
+  puts("  TT Dec    cycles: 0x"); puthex(dc); puts("\n");
+}
+
+
+static void run_sw_aes128_baseline(void);
+
 int main(void) {
   // FIPS-197 Appendix B Test Vector (little-endian 32-bit words)
   static const uint32_t key[4]    = {0x16157e2bu, 0xa6d2ae28u, 0x8815f7abu, 0x3c4fcf09u};
@@ -192,6 +262,7 @@ int main(void) {
 
   puts("Encrypt cycles: "); puthex(t1 - t0); putchar('\n');
   puts("Decrypt cycles: "); puthex(t2 - t1); putchar('\n');
-
-  return fails;
+  run_sw_aes128_baseline();
+  run_ttable_aes128_baseline();
+return fails;
 }
